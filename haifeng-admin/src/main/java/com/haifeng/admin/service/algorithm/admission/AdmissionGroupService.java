@@ -21,5 +21,7 @@ public interface AdmissionGroupService {
     void batchDelete(List<Integer> ids);
     void batchHardDelete(List<Integer> ids);
     ImportResultVO importData(MultipartFile file);
+    /** 仅校验上传文件是否合法，不写库；返回错误描述，校验通过返回 null */
+    String preValidate(MultipartFile file);
     Integer recalcAll();
 }

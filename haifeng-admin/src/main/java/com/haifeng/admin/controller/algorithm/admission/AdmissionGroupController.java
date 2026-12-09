@@ -79,6 +79,13 @@ public class AdmissionGroupController {
         return R.ok();
     }
 
+    @PostMapping("/pre-validate")
+    @OperationLog(module = "专业组管理", action = "校验导入文件")
+    public R<String> preValidate(@RequestParam("file") MultipartFile file) {
+        String result = admissionGroupService.preValidate(file);
+        return result == null ? R.ok("校验通过") : R.fail(400, result);
+    }
+
     @PostMapping("/import")
     @OperationLog(module = "专业组管理", action = "导入专业组数据")
     public R<ImportResultVO> importData(@RequestParam("file") MultipartFile file) {
