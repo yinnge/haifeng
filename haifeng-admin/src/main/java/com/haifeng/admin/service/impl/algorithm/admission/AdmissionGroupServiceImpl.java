@@ -318,7 +318,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
 
         Set<String> validBatches = Set.of("本科批", "提前批", "专科批");
         Set<String> validReqTypes = Set.of("不限", "2选1", "3选1", "必选1", "必选2", "必选3");
-        Set<String> validSubjects = Set.of("物理", "化学", "生物", "历史", "地理", "政治");
+        Set<String> validSubjects = Set.of("物理", "化学", "生物", "历史", "地理", "政治", "文科", "理科");
         Set<String> validEduLevels = Set.of("本科", "专科");
         Set<String> validProvinces = Set.of(
                 "北京", "天津", "河北", "山西", "内蒙古", "辽宁", "吉林", "黑龙江",
@@ -452,7 +452,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                     String s = subject.trim();
                     if (StringUtils.hasText(s)) {
                         if (!validSubjects.contains(s)) {
-                            errors.add("第" + rowNum + "行: 科目[" + s + "]不合法，只允许：物理/化学/生物/历史/地理/政治");
+                            errors.add("第" + rowNum + "行: 科目[" + s + "]不合法，只允许：物理/化学/生物/历史/地理/政治/文科/理科");
                         } else {
                             subjectsList.add(s);
                         }
@@ -469,7 +469,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             }
 
             // ---- 选科类型与科目数量一致性 ----
-            if (StringUtils.hasText(reqType) && !subjectsList.isEmpty()) {
+            if ((subjectsList.contains("文科") || subjectsList.contains("理科")) && subjectsList.size() != 1) {
+                errors.add("第" + rowNum + "行: 传统文科或理科必须单独填写，不能与其他科目混填");
+            } else if (StringUtils.hasText(reqType) && !subjectsList.isEmpty()) {
                 int count = subjectsList.size();
                 switch (reqType) {
                     case "不限":

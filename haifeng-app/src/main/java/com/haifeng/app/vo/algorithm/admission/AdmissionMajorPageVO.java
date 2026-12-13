@@ -14,7 +14,7 @@ public class AdmissionMajorPageVO {
     /** 安全系数 0.00~1.00 */
     private BigDecimal safetyLevel;
 
-    /** 等级简称：搏/冲/稳/保/垫/禁 */
+    /** 等级简称：搏/冲/稳/保/垫/禁/缺（缺=历史数据不足，此时 safetyLevel 为 null） */
     private String levelShort;
 
     /** 说明（约束原因或数据不足提示） */

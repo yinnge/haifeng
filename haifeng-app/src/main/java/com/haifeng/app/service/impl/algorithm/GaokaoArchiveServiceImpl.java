@@ -131,13 +131,14 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                     .build();
         }
 
-        // 2. 当年无数据，查最近5年（仅查未删除记录）
+        // 2. 当年无数据，查最近5年（仅查未删除记录；必须限定 < 当年，避免脏的未来年份被当成"最新"）
         lines = batchScoreLineMapper.selectList(
                 new LambdaQueryWrapper<BatchScoreLine>()
                         .eq(BatchScoreLine::getProvince, province)
                         .eq(BatchScoreLine::getSubjectType, subjectType)
                         .eq(BatchScoreLine::getIsDeleted, false)
                         .ge(BatchScoreLine::getYear, (short) (year - 5))
+                        .lt(BatchScoreLine::getYear, year.shortValue())
                         .orderByDesc(BatchScoreLine::getYear)
                         .orderByAsc(BatchScoreLine::getScoreLine)
         );

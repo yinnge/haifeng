@@ -48,6 +48,25 @@ public class GaokaoConfigServiceImpl implements GaokaoConfigService {
         entity.setWeightSoftGroup(dto.getWeightSoftGroup());
         entity.setWeightSoftBoth(dto.getWeightSoftBoth());
         entity.setYearWeights(dto.getYearWeights());
+        // 新增的兜底参数：老版后台表单不会提交，未传时保留库中原值，避免被清空
+        if (dto.getAvgRankFallbackFactor() != null) {
+            entity.setAvgRankFallbackFactor(dto.getAvgRankFallbackFactor());
+        }
+        if (dto.getMinEvidenceCoverage() != null) {
+            entity.setMinEvidenceCoverage(dto.getMinEvidenceCoverage());
+        }
+        if (dto.getCompletenessFloor() != null) {
+            entity.setCompletenessFloor(dto.getCompletenessFloor());
+        }
+        if (dto.getQualityPullCap() != null) {
+            entity.setQualityPullCap(dto.getQualityPullCap());
+        }
+        if (dto.getLineStalenessDecay() != null) {
+            entity.setLineStalenessDecay(dto.getLineStalenessDecay());
+        }
+        if (dto.getLineStalenessFloor() != null) {
+            entity.setLineStalenessFloor(dto.getLineStalenessFloor());
+        }
 
         if (entity.getCreatedAt() == null) {
             gaokaoConfigMapper.insert(entity);
@@ -72,6 +91,12 @@ public class GaokaoConfigServiceImpl implements GaokaoConfigService {
         vo.setWeightSoftGroup(entity.getWeightSoftGroup());
         vo.setWeightSoftBoth(entity.getWeightSoftBoth());
         vo.setYearWeights(entity.getYearWeights());
+        vo.setAvgRankFallbackFactor(entity.getAvgRankFallbackFactor());
+        vo.setMinEvidenceCoverage(entity.getMinEvidenceCoverage());
+        vo.setCompletenessFloor(entity.getCompletenessFloor());
+        vo.setQualityPullCap(entity.getQualityPullCap());
+        vo.setLineStalenessDecay(entity.getLineStalenessDecay());
+        vo.setLineStalenessFloor(entity.getLineStalenessFloor());
         vo.setCreatedAt(entity.getCreatedAt());
         vo.setUpdatedAt(entity.getUpdatedAt());
         vo.setVersion(entity.getVersion());

@@ -1112,14 +1112,18 @@ public class WishPlanServiceImpl implements WishPlanService {
 
     private WishPlanGroupVO toGroupVO(WishGroupSnapshot snap, List<WishMajorSnapshot> groupMajors) {
         // 组级安全等级 = max(组内所有专业快照的 safetyLevel)，levelShort 跟随最大值（与专业组列表页 buildGroupVO 算法一致）
-        BigDecimal maxSafetyLevel = BigDecimal.ZERO;
-        String levelShort = "禁";
+        // 数据不足的专业（safetyLevel 为 null）不参与取最大值；整组都无系数时返回 null + "缺"
+        BigDecimal maxSafetyLevel = null;
+        String levelShort = "缺";
         if (groupMajors != null) {
             for (WishMajorSnapshot major : groupMajors) {
                 BigDecimal sl = major.getSafetyLevel();
-                if (sl != null && sl.compareTo(maxSafetyLevel) > 0) {
+                if (sl == null) {
+                    continue;
+                }
+                if (maxSafetyLevel == null || sl.compareTo(maxSafetyLevel) > 0) {
                     maxSafetyLevel = sl;
-                    levelShort = major.getLevelShort() != null ? major.getLevelShort() : "禁";
+                    levelShort = major.getLevelShort() != null ? major.getLevelShort() : "缺";
                 }
             }
         }
