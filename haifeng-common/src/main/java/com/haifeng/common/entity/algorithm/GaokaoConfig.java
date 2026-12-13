@@ -31,6 +31,24 @@ public class GaokaoConfig {
     private BigDecimal weightSoftGroup;
     private BigDecimal weightSoftBoth;
 
+    /** 中位位次缺失时的估算系数（0.5~1.0），仅在中位位次与最高位次都缺失时生效 */
+    private BigDecimal avgRankFallbackFactor;
+
+    /** 证据覆盖率下限（0~1），低于该值返回"数据不足" */
+    private BigDecimal minEvidenceCoverage;
+
+    /** 数据质量修正的完整度下限系数（0~1） */
+    private BigDecimal completenessFloor;
+
+    /** 数据质量收缩幅度上限（0~1）：把结果拉向 0.5 的最大比例 */
+    private BigDecimal qualityPullCap;
+
+    /** 批次线陈旧衰减系数（每远 1 年乘一次） */
+    private BigDecimal lineStalenessDecay;
+
+    /** 批次线陈旧衰减下限 */
+    private BigDecimal lineStalenessFloor;
+
     @TableField(typeHandler = BigDecimalListTypeHandler.class)
     private List<BigDecimal> yearWeights;
 

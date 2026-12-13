@@ -49,7 +49,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
     private final ConstraintDictMapper constraintDictMapper;
     private final PlatformTransactionManager transactionManager;
 
-    private static final int MAX_ERROR_DISPLAY = 50;
+    private static final int MAX_ERROR_DISPLAY = 100;
 
     @Override
     public IPage<AdmissionGroupListVO> page(AdmissionGroupQueryDTO dto) {
@@ -228,6 +228,44 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
 
     @Override
     public ImportResultVO importData(MultipartFile file) {
+        ImportValidationContext ctx = parseAndValidate(file);
+        if (!ctx.errors.isEmpty()) {
+            throw new BusinessException(400, "数据校验失败：" + joinErrors(ctx.errors));
+        }
+
+        // ==================== 3. 第二轮：全量插入（事务内，校验全过后才执行） ====================
+        // 插入阶段不再做任何跳过/校验，保证"要么全成功，要么全失败"；
+        // 每行写库异常在 doInsert 内带行号收集，统一回滚后抛出。
+        final OffsetDateTime now = OffsetDateTime.now();
+        int[] counters = new TransactionTemplate(transactionManager).execute(status ->
+                doInsert(ctx.dataList, ctx.universityCache, ctx.existingGroupCache, now, ctx.rowNumMap, status));
+
+        int total = ctx.dataList.size();
+        int updated = counters[1] + counters[3];
+        log.info("导入专业组数据成功，总行数={}, 新增组={}, 补空更新组={}, 新增专业={}, 补空更新专业={}",
+                total, counters[0], counters[1], counters[2], counters[3]);
+        return ImportResultVO.builder()
+                .total(total)
+                .success(total)
+                .failed(0)
+                .updated(updated)
+                .errors(Collections.emptyList())
+                .build();
+    }
+
+    @Override
+    public String preValidate(MultipartFile file) {
+        ImportValidationContext ctx = parseAndValidate(file);
+        return ctx.errors.isEmpty() ? null : joinErrors(ctx.errors);
+    }
+
+    /**
+     * 解析并全量校验上传文件（事务外，绝不写库）。
+     * 抽取自原 importData 的前两步，供 preValidate 与 importData 共用，
+     * 保证校验规则一致，且只读一次文件、只查一次库。
+     */
+    private ImportValidationContext parseAndValidate(MultipartFile file) {
+        ImportValidationContext ctx = new ImportValidationContext();
         // ==================== 0. 文件基础校验 ====================
         if (file == null || file.isEmpty()) {
             throw new BusinessException(400, "请上传Excel文件");
@@ -280,7 +318,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
 
         Set<String> validBatches = Set.of("本科批", "提前批", "专科批");
         Set<String> validReqTypes = Set.of("不限", "2选1", "3选1", "必选1", "必选2", "必选3");
-        Set<String> validSubjects = Set.of("物理", "化学", "生物", "历史", "地理", "政治");
+        Set<String> validSubjects = Set.of("物理", "化学", "生物", "历史", "地理", "政治", "文科", "理科");
         Set<String> validEduLevels = Set.of("本科", "专科");
         Set<String> validProvinces = Set.of(
                 "北京", "天津", "河北", "山西", "内蒙古", "辽宁", "吉林", "黑龙江",
@@ -414,7 +452,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                     String s = subject.trim();
                     if (StringUtils.hasText(s)) {
                         if (!validSubjects.contains(s)) {
-                            errors.add("第" + rowNum + "行: 科目[" + s + "]不合法，只允许：物理/化学/生物/历史/地理/政治");
+                            errors.add("第" + rowNum + "行: 科目[" + s + "]不合法，只允许：物理/化学/生物/历史/地理/政治/文科/理科");
                         } else {
                             subjectsList.add(s);
                         }
@@ -431,7 +469,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             }
 
             // ---- 选科类型与科目数量一致性 ----
-            if (StringUtils.hasText(reqType) && !subjectsList.isEmpty()) {
+            if ((subjectsList.contains("文科") || subjectsList.contains("理科")) && subjectsList.size() != 1) {
+                errors.add("第" + rowNum + "行: 传统文科或理科必须单独填写，不能与其他科目混填");
+            } else if (StringUtils.hasText(reqType) && !subjectsList.isEmpty()) {
                 int count = subjectsList.size();
                 switch (reqType) {
                     case "不限":
@@ -571,29 +611,23 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             excelCodes.add(majorCode);
         }
 
-        // 错误条数限制 + 校验失败则全部不插入（用 joinErrors 统一截断，上限 MAX_ERROR_DISPLAY）
-        if (!errors.isEmpty()) {
-            throw new BusinessException(400, "数据校验失败：" + joinErrors(errors));
-        }
+        ctx.dataList = dataList;
+        ctx.errors = errors;
+        ctx.universityCache = universityCache;
+        ctx.existingGroupCache = existingGroupCache;
+        ctx.rowNumMap = rowNumMap;
+        return ctx;
+    }
 
-        // ==================== 3. 第二轮：全量插入（事务内，校验全过后才执行） ====================
-        // 插入阶段不再做任何跳过/校验，保证"要么全成功，要么全失败"；
-        // 每行写库异常在 doInsert 内带行号收集，统一回滚后抛出。
-        final OffsetDateTime now = OffsetDateTime.now();
-        int[] counters = new TransactionTemplate(transactionManager).execute(status ->
-                doInsert(dataList, universityCache, existingGroupCache, now, rowNumMap, status));
-
-        int total = dataList.size();
-        int updated = counters[1] + counters[3];
-        log.info("导入专业组数据成功，总行数={}, 新增组={}, 补空更新组={}, 新增专业={}, 补空更新专业={}",
-                total, counters[0], counters[1], counters[2], counters[3]);
-        return ImportResultVO.builder()
-                .total(total)
-                .success(total)
-                .failed(0)
-                .updated(updated)
-                .errors(Collections.emptyList())
-                .build();
+    /**
+     * 校验上下文：承载解析结果与校验过程中复用的查询缓存，避免 preValidate 与 importData 重复读文件/查库。
+     */
+    private static class ImportValidationContext {
+        List<AdmissionImportDTO> dataList;
+        List<String> errors = new ArrayList<>();
+        Map<String, University> universityCache = new HashMap<>();
+        Map<String, AdmissionGroup> existingGroupCache = new HashMap<>();
+        Map<AdmissionImportDTO, Integer> rowNumMap = new HashMap<>();
     }
 
     /**

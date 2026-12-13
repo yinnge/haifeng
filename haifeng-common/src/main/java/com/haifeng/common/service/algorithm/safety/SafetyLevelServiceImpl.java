@@ -8,6 +8,7 @@ import com.haifeng.common.mapper.algorithm.SafetyLevelDictMapper;
 import com.haifeng.common.mapper.algorithm.ScoreRankMapper;
 import com.haifeng.common.service.algorithm.safety.calculator.ConstraintWeightCalculator;
 import com.haifeng.common.service.algorithm.safety.calculator.ScoreBasedCalculator;
+import com.haifeng.common.service.algorithm.safety.dto.BaseScoreResult;
 import com.haifeng.common.service.algorithm.safety.dto.ConstraintWeightResult;
 import com.haifeng.common.service.algorithm.safety.dto.SafetyBatchContext;
 import com.haifeng.common.service.algorithm.safety.dto.SafetyCalcContext;
@@ -117,10 +118,14 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
         }
 
         // 5. 计算基础分
-        double baseScore = scoreBasedCalculator.calculate(gaokao, historyGroups, density, provinceConfig);
+        BaseScoreResult base = scoreBasedCalculator.calculate(
+                gaokao, historyGroups, density, provinceConfig, group.getBatch());
+        if (base.isInsufficient()) {
+            return SafetyCalcResult.insufficient(base.getReason());
+        }
 
         // 6. 应用约束权重
-        double finalScore = baseScore * weightResult.getWeight().doubleValue();
+        double finalScore = base.getScore() * weightResult.getWeight().doubleValue();
 
         // 7. Clamp 并转换
         finalScore = Math.min(Math.max(finalScore, 0.01), 0.99);
@@ -166,15 +171,19 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
         List<AdmissionGroup> historyGroups = convertToAdmissionGroups(majorHistory, context.getReformYear());
 
         // 4. 计算基础分（使用 context 中预聚合的 density、provinceConfig）
-        double baseScore = scoreBasedCalculator.calculate(
+        BaseScoreResult base = scoreBasedCalculator.calculate(
                 gaokao,
                 historyGroups,
                 context.getDensity(),
-                context.getProvinceConfig()
+                context.getProvinceConfig(),
+                group.getBatch()
         );
+        if (base.isInsufficient()) {
+            return SafetyCalcResult.insufficient(base.getReason());
+        }
 
         // 5. 应用约束权重
-        double finalScore = baseScore * weightResult.getWeight().doubleValue();
+        double finalScore = base.getScore() * weightResult.getWeight().doubleValue();
 
         // 6. Clamp 并转换
         finalScore = Math.min(Math.max(finalScore, 0.01), 0.99);
@@ -218,15 +227,19 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
         }
 
         // 3. 计算基础分（使用预取的密度、省配置）
-        double baseScore = scoreBasedCalculator.calculate(
+        BaseScoreResult base = scoreBasedCalculator.calculate(
                 gaokao,
                 historyGroups,
                 ctx != null ? ctx.getDensity() : null,
-                ctx != null ? ctx.getProvinceConfig() : null
+                ctx != null ? ctx.getProvinceConfig() : null,
+                group.getBatch()
         );
+        if (base.isInsufficient()) {
+            return SafetyCalcResult.insufficient(base.getReason());
+        }
 
         // 4. 应用约束权重
-        double finalScore = baseScore * weightResult.getWeight().doubleValue();
+        double finalScore = base.getScore() * weightResult.getWeight().doubleValue();
 
         // 5. Clamp 并转换
         finalScore = Math.min(Math.max(finalScore, 0.01), 0.99);

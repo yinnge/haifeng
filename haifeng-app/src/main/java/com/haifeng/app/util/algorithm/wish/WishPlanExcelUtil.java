@@ -543,7 +543,9 @@ public class WishPlanExcelUtil {
             }
         }
         if (top == null) {
-            return new RichTextSpec("", Collections.emptyList());
+            // 组内专业全都"数据不足"：明确写"缺"，而不是留空
+            boolean insufficient = majors.stream().anyMatch(m -> "缺".equals(m.getLevelShort()));
+            return new RichTextSpec(insufficient ? "缺" : "", Collections.emptyList());
         }
         String levelShort = top.getLevelShort() != null ? top.getLevelShort() : "";
         String percentage = maxLevel.multiply(BigDecimal.valueOf(100))

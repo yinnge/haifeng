@@ -14,7 +14,9 @@ public class BasePageQueryDTO {
     private Integer page = 1;
 
     @Min(value = 10, message = "每页最小10条")
-    @Max(value = 100, message = "每页最大100条")
+    // 上限放宽到 300：app 端专业组列表改为无限滚动，单批可拉取更多以减少请求次数。
+    // 仅放宽不收紧，原有按页查询行为不变（默认仍为 10）。
+    @Max(value = 300, message = "每页最大300条")
     private Integer size = 10;
 
     /**

@@ -10,12 +10,18 @@ import java.util.List;
 @Builder
 public class AdmissionGroupPageVO {
     private Integer id;
+
+    /** 专业组目录的来源年份（与考生的高考年份独立）。 */
+    private Short sourceYear;
+
+    /** 早于考生高考年份的目录仅供历史参考。 */
+    private Boolean historicalReference;
     private Boolean masked;
 
     /** 安全系数 0.00~1.00 */
     private BigDecimal safetyLevel;
 
-    /** 等级简称：搏/冲/稳/保/垫/禁 */
+    /** 等级简称：搏/冲/稳/保/垫/禁/缺（缺=历史数据不足，此时 safetyLevel 为 null） */
     private String levelShort;
 
     /** 说明（约束原因或数据不足提示） */

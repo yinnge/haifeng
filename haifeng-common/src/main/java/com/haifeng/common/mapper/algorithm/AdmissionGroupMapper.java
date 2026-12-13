@@ -114,15 +114,10 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     @Select("SELECT * FROM fn_recalc_all_groups()")
     Integer recalcAllGroups();
 
-    /**
-     * 分页查询专业组（带选科筛选 + 模糊查询）
-     * 注意：此 SQL 依赖 PostgreSQL 特有的数组操作符（&& 和 @>）
-     */
-    @Select("<script>" +
-            "SELECT * FROM t_admission_group " +
-            "WHERE province = #{province} " +
+    // 分页、计数和安全系数筛选共用目录条件；选科规则与 SubjectMatcher 一致。
+    String APP_GROUP_WHERE = "WHERE province = #{province} " +
             "AND (batch = #{batch} OR batch LIKE #{batchPattern} OR #{batch} LIKE '%' || batch || '%') " +
-            "AND year = #{year} " +
+            "AND year BETWEEN #{startYear} AND #{endYear} " +
             "AND is_deleted = FALSE " +
             "<if test='universityName != null and universityName != \"\"'>" +
             "AND university_name LIKE '%' || #{universityName} || '%' " +
@@ -136,18 +131,20 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             "<if test='enrollmentCode != null and enrollmentCode != \"\"'>" +
             "AND enrollment_code LIKE '%' || #{enrollmentCode} || '%' " +
             "</if>" +
-            "<if test='subjectFilter and userSubjects != null'>" +
-            "AND (" +
-            "  requirement_type = '不限' " +
-            "  OR subjects = '{}' " +
-            "  OR subjects IS NULL " +
-            "  OR (requirement_type IN ('2选1', '3选1') AND (subjects = '{}' OR subjects &amp;&amp; #{userSubjects}::text[])) " +
-            "  OR (requirement_type IN ('必选1', '必选2', '必选3') AND (subjects = '{}' OR #{userSubjects}::text[] @&gt; subjects))" +
-            ")" +
-            "</if>" +
-            "ORDER BY min_rank ASC NULLS LAST " +
-            "LIMIT #{size} OFFSET #{offset}" +
-            "</script>")
+            "<if test='subjectFilter'>" +
+            "AND CASE " +
+            "  WHEN subjects IS NULL OR subjects = '{}' THEN TRUE " +
+            "  WHEN subjects IN (ARRAY['文科'], ARRAY['理科']) THEN #{userSubjects}::text[] @&gt; subjects " +
+            "  WHEN requirement_type = '不限' THEN TRUE " +
+            "  WHEN requirement_type IN ('2选1', '3选1') THEN subjects &amp;&amp; #{userSubjects}::text[] " +
+            "  WHEN requirement_type IN ('必选1', '必选2', '必选3') THEN #{userSubjects}::text[] @&gt; subjects " +
+            "  ELSE FALSE END " +
+            "</if>";
+
+    String APP_GROUP_ORDER = "ORDER BY year DESC, min_rank ASC NULLS LAST, id ASC ";
+
+    @Select("<script>SELECT * FROM t_admission_group " + APP_GROUP_WHERE + APP_GROUP_ORDER +
+            "LIMIT #{size} OFFSET #{offset}</script>")
     @Results({
             @Result(column = "subjects", property = "subjects", typeHandler = StringListTypeHandler.class),
             @Result(column = "history", property = "history", typeHandler = JsonbTypeHandler.class)
@@ -155,7 +152,8 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     List<AdmissionGroup> selectPageByCondition(
             @Param("province") String province,
             @Param("batch") String batch,
-            @Param("year") Short year,
+            @Param("startYear") short startYear,
+            @Param("endYear") short endYear,
             @Param("subjectFilter") boolean subjectFilter,
             @Param("userSubjects") String userSubjects,
             @Param("universityName") String universityName,
@@ -166,41 +164,8 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             @Param("size") int size,
             @Param("offset") int offset);
 
-    /**
-     * 查询全部匹配专业组（带选科筛选 + 模糊查询，不分页）
-     * 与 selectPageByCondition 的 WHERE 和 ORDER BY 完全一致，仅去掉 LIMIT/OFFSET，
-     * 供安全系数内存筛选场景使用
-     * 注意：此 SQL 依赖 PostgreSQL 特有的数组操作符（&& 和 @>）
-     */
-    @Select("<script>" +
-            "SELECT * FROM t_admission_group " +
-            "WHERE province = #{province} " +
-            "AND (batch = #{batch} OR batch LIKE #{batchPattern} OR #{batch} LIKE '%' || batch || '%') " +
-            "AND year = #{year} " +
-            "AND is_deleted = FALSE " +
-            "<if test='universityName != null and universityName != \"\"'>" +
-            "AND university_name LIKE '%' || #{universityName} || '%' " +
-            "</if>" +
-            "<if test='cityName != null and cityName != \"\"'>" +
-            "AND city_name LIKE '%' || #{cityName} || '%' " +
-            "</if>" +
-            "<if test='groupName != null and groupName != \"\"'>" +
-            "AND group_name LIKE '%' || #{groupName} || '%' " +
-            "</if>" +
-            "<if test='enrollmentCode != null and enrollmentCode != \"\"'>" +
-            "AND enrollment_code LIKE '%' || #{enrollmentCode} || '%' " +
-            "</if>" +
-            "<if test='subjectFilter and userSubjects != null'>" +
-            "AND (" +
-            "  requirement_type = '不限' " +
-            "  OR subjects = '{}' " +
-            "  OR subjects IS NULL " +
-            "  OR (requirement_type IN ('2选1', '3选1') AND (subjects = '{}' OR subjects &amp;&amp; #{userSubjects}::text[])) " +
-            "  OR (requirement_type IN ('必选1', '必选2', '必选3') AND (subjects = '{}' OR #{userSubjects}::text[] @&gt; subjects))" +
-            ")" +
-            "</if>" +
-            "ORDER BY min_rank ASC NULLS LAST " +
-            "</script>")
+    /** 查询全部匹配的专业组，供安全系数筛选使用。 */
+    @Select("<script>SELECT * FROM t_admission_group " + APP_GROUP_WHERE + APP_GROUP_ORDER + "</script>")
     @Results({
             @Result(column = "subjects", property = "subjects", typeHandler = StringListTypeHandler.class),
             @Result(column = "history", property = "history", typeHandler = JsonbTypeHandler.class)
@@ -208,7 +173,8 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     List<AdmissionGroup> selectAllByCondition(
             @Param("province") String province,
             @Param("batch") String batch,
-            @Param("year") Short year,
+            @Param("startYear") short startYear,
+            @Param("endYear") short endYear,
             @Param("subjectFilter") boolean subjectFilter,
             @Param("userSubjects") String userSubjects,
             @Param("universityName") String universityName,
@@ -217,42 +183,12 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             @Param("enrollmentCode") String enrollmentCode,
             @Param("batchPattern") String batchPattern);
 
-    /**
-     * 统计总数（带选科筛选 + 模糊查询）
-     * 注意：此 SQL 依赖 PostgreSQL 特有的数组操作符（&& 和 @>）
-     */
-    @Select("<script>" +
-            "SELECT COUNT(*) FROM t_admission_group " +
-            "WHERE province = #{province} " +
-            "AND (batch = #{batch} OR batch LIKE #{batchPattern} OR #{batch} LIKE '%' || batch || '%') " +
-            "AND year = #{year} " +
-            "AND is_deleted = FALSE " +
-            "<if test='universityName != null and universityName != \"\"'>" +
-            "AND university_name LIKE '%' || #{universityName} || '%' " +
-            "</if>" +
-            "<if test='cityName != null and cityName != \"\"'>" +
-            "AND city_name LIKE '%' || #{cityName} || '%' " +
-            "</if>" +
-            "<if test='groupName != null and groupName != \"\"'>" +
-            "AND group_name LIKE '%' || #{groupName} || '%' " +
-            "</if>" +
-            "<if test='enrollmentCode != null and enrollmentCode != \"\"'>" +
-            "AND enrollment_code LIKE '%' || #{enrollmentCode} || '%' " +
-            "</if>" +
-            "<if test='subjectFilter and userSubjects != null'>" +
-            "AND (" +
-            "  requirement_type = '不限' " +
-            "  OR subjects = '{}' " +
-            "  OR subjects IS NULL " +
-            "  OR (requirement_type IN ('2选1', '3选1') AND (subjects = '{}' OR subjects &amp;&amp; #{userSubjects}::text[])) " +
-            "  OR (requirement_type IN ('必选1', '必选2', '必选3') AND (subjects = '{}' OR #{userSubjects}::text[] @&gt; subjects))" +
-            ")" +
-            "</if>" +
-            "</script>")
+    @Select("<script>SELECT COUNT(*) FROM t_admission_group " + APP_GROUP_WHERE + "</script>")
     long countByCondition(
             @Param("province") String province,
             @Param("batch") String batch,
-            @Param("year") Short year,
+            @Param("startYear") short startYear,
+            @Param("endYear") short endYear,
             @Param("subjectFilter") boolean subjectFilter,
             @Param("userSubjects") String userSubjects,
             @Param("universityName") String universityName,

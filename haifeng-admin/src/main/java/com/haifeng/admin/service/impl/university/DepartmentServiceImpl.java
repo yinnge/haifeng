@@ -48,7 +48,7 @@ public class DepartmentServiceImpl extends ServiceImpl<DepartmentMapper, Departm
 
     private final DepartmentMapper departmentMapper;
 
-    private static final int MAX_IMPORT_ROWS = 1000;
+    private static final int MAX_IMPORT_ROWS = 3000;
     private static final int MAX_ERROR_DISPLAY = 50;
     private final DepartmentReportMapper departmentReportMapper;
     private final UniversityMapper universityMapper;
