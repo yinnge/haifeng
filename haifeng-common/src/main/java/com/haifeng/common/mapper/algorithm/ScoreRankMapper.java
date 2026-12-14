@@ -89,12 +89,12 @@ public interface ScoreRankMapper extends BaseMapper<ScoreRank> {
     @Select("<script>" +
             "SELECT * FROM t_score_rank " +
             "<where>" +
-            "<if test='params.isDeleted != null'>AND is_deleted = #{params.isDeleted}</if>" +
-            "<if test='params.province != null and params.province != \"\"'>AND province = #{params.province}</if>" +
-            "<if test='params.year != null'>AND year = #{params.year}</if>" +
-            "<if test='params.subjectType != null and params.subjectType != \"\"'>AND subject_type = #{params.subjectType}</if>" +
-            "<if test='params.score != null'>AND score = #{params.score}</if>" +
-            "<if test='params.rank != null'>AND rank = #{params.rank}</if>" +
+            "<if test='params.isDeleted != null'>AND is_deleted = #{params.isDeleted} </if>" +
+            "<if test='params.province != null and params.province != \"\"'>AND province = #{params.province} </if>" +
+            "<if test='params.year != null'>AND year = #{params.year} </if>" +
+            "<if test='params.subjectType != null and params.subjectType != \"\"'>AND subject_type = #{params.subjectType} </if>" +
+            "<if test='params.score != null'>AND score = #{params.score} </if>" +
+            "<if test='params.rank != null'>AND rank = #{params.rank} </if>" +
             "</where>" +
             "ORDER BY province ASC, year DESC, score DESC" +
             "</script>")

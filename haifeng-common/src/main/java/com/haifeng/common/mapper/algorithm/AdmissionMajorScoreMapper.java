@@ -65,11 +65,11 @@ public interface AdmissionMajorScoreMapper extends BaseMapper<AdmissionMajorScor
     @Select("<script>" +
             "SELECT * FROM t_admission_major_score " +
             "<where>" +
-            "<if test='params.isDeleted != null'>AND is_deleted = #{params.isDeleted}</if>" +
-            "<if test='params.groupId != null'>AND group_id = #{params.groupId}</if>" +
-            "<if test='params.majorCode != null and params.majorCode != \"\"'>AND major_code LIKE CONCAT('%', #{params.majorCode}, '%')</if>" +
-            "<if test='params.majorName != null and params.majorName != \"\"'>AND major_name LIKE CONCAT('%', #{params.majorName}, '%')</if>" +
-            "<if test='params.educationLevel != null and params.educationLevel != \"\"'>AND education_level = #{params.educationLevel}</if>" +
+            "<if test='params.isDeleted != null'>AND is_deleted = #{params.isDeleted} </if>" +
+            "<if test='params.groupId != null'>AND group_id = #{params.groupId} </if>" +
+            "<if test='params.majorCode != null and params.majorCode != \"\"'>AND major_code LIKE CONCAT('%', #{params.majorCode}, '%') </if>" +
+            "<if test='params.majorName != null and params.majorName != \"\"'>AND major_name LIKE CONCAT('%', #{params.majorName}, '%') </if>" +
+            "<if test='params.educationLevel != null and params.educationLevel != \"\"'>AND education_level = #{params.educationLevel} </if>" +
             "</where>" +
             "ORDER BY major_code ASC, id ASC" +
             "</script>")

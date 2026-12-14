@@ -82,18 +82,18 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     @Select("<script>" +
             "SELECT * FROM t_admission_group" +
             "<where>" +
-            "<if test='isDeleted != null'>AND is_deleted = #{isDeleted}</if>" +
+            "<if test='isDeleted != null'>AND is_deleted = #{isDeleted} </if>" +
             "<if test='universityName != null and universityName != \"\"'>" +
             "AND (university_name LIKE '%' || #{universityName} || '%' OR EXISTS (" +
-            "  SELECT 1 FROM t_university WHERE id = t_admission_group.university_id AND name LIKE '%' || #{universityName} || '%'" +
-            "))" +
+            "  SELECT 1 FROM t_universities WHERE id = t_admission_group.university_id AND name LIKE '%' || #{universityName} || '%'" +
+            ")) " +
             "</if>" +
-            "<if test='year != null'>AND year = #{year}</if>" +
-            "<if test='province != null and province != \"\"'>AND province = #{province}</if>" +
-            "<if test='requirementType != null and requirementType != \"\"'>AND requirement_type = #{requirementType}</if>" +
-            "<if test='enrollmentCode != null and enrollmentCode != \"\"'>AND enrollment_code LIKE '%' || #{enrollmentCode} || '%'</if>" +
-            "<if test='groupCode != null and groupCode != \"\"'>AND group_code LIKE '%' || #{groupCode} || '%'</if>" +
-            "<if test='groupName != null and groupName != \"\"'>AND group_name LIKE '%' || #{groupName} || '%'</if>" +
+            "<if test='year != null'>AND year = #{year} </if>" +
+            "<if test='province != null and province != \"\"'>AND province = #{province} </if>" +
+            "<if test='requirementType != null and requirementType != \"\"'>AND requirement_type = #{requirementType} </if>" +
+            "<if test='enrollmentCode != null and enrollmentCode != \"\"'>AND enrollment_code LIKE '%' || #{enrollmentCode} || '%' </if>" +
+            "<if test='groupCode != null and groupCode != \"\"'>AND group_code LIKE '%' || #{groupCode} || '%' </if>" +
+            "<if test='groupName != null and groupName != \"\"'>AND group_name LIKE '%' || #{groupName} || '%' </if>" +
             "</where>" +
             "ORDER BY year DESC, university_id ASC, group_code ASC" +
             "</script>")
