@@ -14,6 +14,7 @@ import com.haifeng.admin.vo.algorithm.admission.AdmissionGroupDetailVO;
 import com.haifeng.admin.vo.algorithm.admission.AdmissionGroupListVO;
 import com.haifeng.admin.vo.major.ImportResultVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.haifeng.common.config.AdmissionYearProperties;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
 import com.haifeng.common.entity.university.University;
@@ -48,6 +49,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
     private final UniversityMapper universityMapper;
     private final ConstraintDictMapper constraintDictMapper;
     private final PlatformTransactionManager transactionManager;
+    private final AdmissionYearProperties admissionYearProperties;
 
     private static final int MAX_ERROR_DISPLAY = 100;
 
@@ -339,8 +341,8 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 errors.add("第" + rowNum + "行: 大学名不能为空");
                 continue;
             }
-            if (dto.getYear() == null) {
-                errors.add("第" + rowNum + "行: 年份不能为空");
+            if (dto.getScoreYear() == null) {
+                errors.add("第" + rowNum + "行: 分数年份不能为空");
                 continue;
             }
             if (!StringUtils.hasText(dto.getProvince())) {
@@ -424,9 +426,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 }
             }
 
-            // ---- 年份范围 ----
-            if (dto.getYear() < 2000 || dto.getYear() > 2100) {
-                errors.add("第" + rowNum + "行: 年份[" + dto.getYear() + "]不合法，只允许2000-2100");
+            // ---- 分数年份范围 ----
+            if (dto.getScoreYear() < 2000 || dto.getScoreYear() > 2100) {
+                errors.add("第" + rowNum + "行: 分数年份[" + dto.getScoreYear() + "]不合法，只允许2000-2100");
             }
 
             // ---- 省份枚举 ----
@@ -563,9 +565,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             University university = universityCache.get(uniName);
 
             // ---- 与数据库已有专业代码冲突检查（关键：保证要么全成功要么全失败）----
-            String groupKey = String.format("%s_%d_%s_%s_%s",
-                    uniName, dto.getYear(), province,
-                    batch, groupCode);
+            // 专业组业务键不再含年份：同一专业组跨年唯一，真实分数年份记在明细 history[].year。
+            String groupKey = String.format("%s_%s_%s_%s",
+                    uniName, province, batch, groupCode);
 
             // 查询 DB 中该业务键对应的专业组（带缓存，null 也会缓存表示查过但不存在）
             AdmissionGroup existingGroup = existingGroupCache.get(groupKey);
@@ -573,7 +575,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 existingGroup = admissionGroupMapper.selectOne(
                         Wrappers.lambdaQuery(AdmissionGroup.class)
                                 .eq(AdmissionGroup::getUniversityId, university.getId())
-                                .eq(AdmissionGroup::getYear, dto.getYear())
+                                .eq(AdmissionGroup::getYear, admissionYearProperties.getUnifiedYear())
                                 .eq(AdmissionGroup::getProvince, province)
                                 .eq(AdmissionGroup::getBatch, batch)
                                 .eq(AdmissionGroup::getGroupCode, groupCode)
@@ -581,34 +583,42 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 existingGroupCache.put(groupKey, existingGroup);
             }
 
-            // 若专业组已存在，查出 DB 中已有专业代码，检查冲突（不跳过，直接报错）
+            // 若专业组已存在，检查「专业代码 + 分数年份」是否已存在：
+            // 同专业不同年份必须放行（history 跨年累积），仅同年同专业才算重复。
             if (existingGroup != null) {
                 Integer groupId = existingGroup.getId();
-                Set<String> dbMajorCodes = existingMajorCodesCache.get(groupId);
-                if (dbMajorCodes == null) {
+                Set<String> dbMajorYearKeys = existingMajorCodesCache.get(groupId);
+                if (dbMajorYearKeys == null) {
                     List<AdmissionMajorScore> existingMajors = admissionMajorScoreMapper.selectList(
                             Wrappers.lambdaQuery(AdmissionMajorScore.class)
                                     .eq(AdmissionMajorScore::getGroupId, groupId)
                                     .eq(AdmissionMajorScore::getIsDeleted, false)
-                                    .select(AdmissionMajorScore::getMajorCode));
-                    dbMajorCodes = existingMajors.stream()
-                            .map(AdmissionMajorScore::getMajorCode)
-                            .collect(Collectors.toSet());
-                    existingMajorCodesCache.put(groupId, dbMajorCodes);
+                                    .select(AdmissionMajorScore::getMajorCode, AdmissionMajorScore::getHistory));
+                    dbMajorYearKeys = new HashSet<>();
+                    for (AdmissionMajorScore em : existingMajors) {
+                        for (Integer y : extractHistoryYears(em.getHistory())) {
+                            dbMajorYearKeys.add(em.getMajorCode() + "_" + y);
+                        }
+                    }
+                    existingMajorCodesCache.put(groupId, dbMajorYearKeys);
                 }
-                if (dbMajorCodes.contains(majorCode)) {
-                    errors.add("第" + rowNum + "行: 专业代码[" + majorCode + "]在数据库该专业组下已存在");
+                String majorYearKey = majorCode + "_" + dto.getScoreYear();
+                if (dbMajorYearKeys.contains(majorYearKey)) {
+                    errors.add("第" + rowNum + "行: 专业代码[" + majorCode + "]在数据库该专业组下"
+                            + dto.getScoreYear() + "年数据已存在");
                     continue;
                 }
             }
 
-            // ---- Excel 内同组专业代码重复检查 ----
+            // ---- Excel 内同组「专业代码 + 分数年份」重复检查 ----
+            String majorYearKey = majorCode + "_" + dto.getScoreYear();
             Set<String> excelCodes = groupMajorCodes.computeIfAbsent(groupKey, k -> new HashSet<>());
-            if (excelCodes.contains(majorCode)) {
-                errors.add("第" + rowNum + "行: 专业代码[" + majorCode + "]在同一专业组内重复");
+            if (excelCodes.contains(majorYearKey)) {
+                errors.add("第" + rowNum + "行: 专业代码[" + majorCode + "]在"
+                        + dto.getScoreYear() + "年同一专业组内重复");
                 continue;
             }
-            excelCodes.add(majorCode);
+            excelCodes.add(majorYearKey);
         }
 
         ctx.dataList = dataList;
@@ -651,11 +661,11 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         int majorsCreated = 0;
         int majorsUpdated = 0;
 
-        // 按专业组业务键分组
+        // 按专业组业务键分组（不含年份：统一年份常量，跨年数据落到同一组的 history）
         Map<String, List<AdmissionImportDTO>> groupedData = new LinkedHashMap<>();
         for (AdmissionImportDTO dto : dataList) {
-            String groupKey = String.format("%s_%d_%s_%s_%s",
-                    dto.getUniversityName().trim(), dto.getYear(), dto.getProvince().trim(),
+            String groupKey = String.format("%s_%s_%s_%s",
+                    dto.getUniversityName().trim(), dto.getProvince().trim(),
                     dto.getBatch().trim(), dto.getGroupCode().trim());
             groupedData.computeIfAbsent(groupKey, k -> new ArrayList<>()).add(dto);
         }
@@ -674,7 +684,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                         .universityId(university.getId())
                         .universityName(university.getName())
                     .cityName(university.getCityName())
-                    .year(firstRow.getYear())
+                    .year(admissionYearProperties.getUnifiedYear())
                     .province(firstRow.getProvince().trim())
                     .batch(firstRow.getBatch().trim())
                     .enrollmentCode(firstRow.getEnrollmentCode())
@@ -729,9 +739,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 int majorRowNum = rowNumMap.getOrDefault(row, 0);
                 List<String> constraintsList = parseList(row.getConstraintsStr());
 
-                // 构建当年的 history 条目
+                // 构建该分数年份的 history 条目
                 Map<String, Object> historyEntry = new LinkedHashMap<>();
-                historyEntry.put("year", row.getYear().intValue());
+                historyEntry.put("year", row.getScoreYear().intValue());
                 historyEntry.put("admissionCount", row.getAdmissionCount());
                 historyEntry.put("minScore", row.getMinScore());
                 historyEntry.put("minRank", row.getMinRank());
@@ -777,10 +787,10 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                             admissionMajorScoreMapper.updateById(existingMajor);
                             majorsUpdated++;
                         }
-                        // 追加 history（年份去重，JSONB 安全；已有同年份数据不覆盖）
+                        // 追加 history（按分数年份去重，JSONB 安全；已有同年份数据不覆盖）
                         admissionMajorScoreMapper.appendHistory(
                                 existingMajor.getId(),
-                                row.getYear().intValue(),
+                                row.getScoreYear().intValue(),
                                 historyEntry);
                     } else {
                         // 新建专业明细，history = [当年条目]
@@ -830,6 +840,34 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             }
         }
         return result;
+    }
+
+    /**
+     * 从明细 history jsonb 中解析出已有的分数年份集合。
+     * history 经 JsonbTypeHandler(raw List.class) 读出为 List&lt;Map&gt;，用 ObjectMapper 转出 year。
+     */
+    private Set<Integer> extractHistoryYears(Object history) {
+        Set<Integer> years = new HashSet<>();
+        if (!(history instanceof List) || ((List<?>) history).isEmpty()) {
+            return years;
+        }
+        ObjectMapper om = new ObjectMapper();
+        for (Object item : (List<?>) history) {
+            try {
+                Map<?, ?> m = item instanceof Map
+                        ? (Map<?, ?>) item
+                        : om.convertValue(item, Map.class);
+                Object y = m.get("year");
+                if (y instanceof Number) {
+                    years.add(((Number) y).intValue());
+                } else if (y != null) {
+                    years.add(Integer.parseInt(y.toString()));
+                }
+            } catch (Exception e) {
+                log.warn("解析 history 年份失败，跳过该条: {}", e.getMessage());
+            }
+        }
+        return years;
     }
 
     /**

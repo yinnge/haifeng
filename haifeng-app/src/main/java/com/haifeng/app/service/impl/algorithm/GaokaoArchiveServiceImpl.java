@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.haifeng.app.dto.algorithm.GaokaoArchiveSaveDTO;
 import com.haifeng.app.service.algorithm.GaokaoArchiveService;
 import com.haifeng.app.vo.algorithm.*;
+import com.haifeng.common.config.AdmissionYearProperties;
 import com.haifeng.common.entity.algorithm.BatchScoreLine;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.entity.algorithm.ScoreRank;
@@ -36,6 +37,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
     private final ProvinceReformService provinceReformService;
     private final ScoreRankMapper scoreRankMapper;
     private final BatchScoreLineMapper batchScoreLineMapper;
+    private final AdmissionYearProperties admissionYearProperties;
 
     // 6选3科目池
     private static final List<String> SUBJECTS_6 = Arrays.asList("物理", "化学", "生物", "政治", "历史", "地理");
@@ -172,8 +174,9 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
 
         if (existing == null) {
             // ===== 首次保存：省份以入参为准（此后不可再改） =====
+            // 高考年份统一取服务端常量，前端不再传年份
             String reformModel = provinceReformService.getReformModel(
-                    dto.getGaokaoProvince(), dto.getGaokaoYear());
+                    dto.getGaokaoProvince(), admissionYearProperties.getUnifiedYear());
             validateSubjects(dto, reformModel);
 
             MemberGaokao entity = convertToEntity(dto);
@@ -197,9 +200,9 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                         memberId, dto.getGaokaoProvince(), existing.getGaokaoProvince());
                 throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "高考省份保存后不可修改");
             }
-            // 改革模式按「库中省份」推导，避免入参省份为空时误判为传统文理
+            // 改革模式按「库中省份」推导，避免入参省份为空时误判为传统文理；年份用统一常量
             String reformModel = provinceReformService.getReformModel(
-                    existing.getGaokaoProvince(), dto.getGaokaoYear());
+                    existing.getGaokaoProvince(), admissionYearProperties.getUnifiedYear());
             validateSubjects(dto, reformModel);
 
             updateExistingFromDto(existing, dto, reformModel);
@@ -305,7 +308,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
      */
     private MemberGaokao convertToEntity(GaokaoArchiveSaveDTO dto) {
         return MemberGaokao.builder()
-                .gaokaoYear(dto.getGaokaoYear())
+                .gaokaoYear(admissionYearProperties.getUnifiedYear())
                 .gaokaoProvince(dto.getGaokaoProvince())
                 .score(dto.getScore())
                 .rank(dto.getRank())
@@ -364,7 +367,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
      * ⚠️ 省份不在此覆盖：省份一经保存即锁定，始终沿用库中值（saveArchive 已做校验拦截）。
      */
     private void updateExistingFromDto(MemberGaokao existing, GaokaoArchiveSaveDTO dto, String reformModel) {
-        existing.setGaokaoYear(dto.getGaokaoYear());
+        existing.setGaokaoYear(admissionYearProperties.getUnifiedYear());
         existing.setScore(dto.getScore());
         existing.setRank(dto.getRank());
         existing.setReformModel(reformModel);

@@ -13,8 +13,12 @@ public class AdmissionImportDTO {
     @ExcelProperty("大学名")
     private String universityName;
 
-    @ExcelProperty("年份")
-    private Short year;
+    /**
+     * 分数年份：这一行录取分数实际所属年份（写入明细 history[].year）。
+     * 注意与「专业组统一年份」区分——专业组 year 由服务端常量注入，不取此值。
+     */
+    @ExcelProperty("分数年份")
+    private Short scoreYear;
 
     @ExcelProperty("省份")
     private String province;

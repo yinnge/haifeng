@@ -3,6 +3,7 @@ package com.haifeng.admin.service.impl.algorithm.admission;
 import com.alibaba.excel.EasyExcel;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.haifeng.admin.excel.algorithm.admission.AdmissionImportDTO;
+import com.haifeng.common.config.AdmissionYearProperties;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
 import com.haifeng.common.entity.university.University;
@@ -11,6 +12,7 @@ import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
 import com.haifeng.common.mapper.university.UniversityMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -57,8 +59,16 @@ class AdmissionGroupServiceImplTest {
     @Mock
     private TransactionStatus transactionStatus;
 
+    @Mock
+    private AdmissionYearProperties admissionYearProperties;
+
     @InjectMocks
     private AdmissionGroupServiceImpl admissionGroupService;
+
+    @BeforeEach
+    void setUp() {
+        when(admissionYearProperties.getUnifiedYear()).thenReturn((short) 2026);
+    }
 
     @Test
     void importRejectsConstraintNameNotInActiveDictBeforeInserting() {
@@ -109,7 +119,7 @@ class AdmissionGroupServiceImplTest {
     private AdmissionImportDTO validRow() {
         AdmissionImportDTO row = new AdmissionImportDTO();
         row.setUniversityName("测试大学");
-        row.setYear((short) 2025);
+        row.setScoreYear((short) 2025);
         row.setProvince("广东");
         row.setBatch("本科批");
         row.setGroupCode("G01");
