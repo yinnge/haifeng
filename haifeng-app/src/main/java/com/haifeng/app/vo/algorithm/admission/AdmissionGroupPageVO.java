@@ -28,6 +28,10 @@ public class AdmissionGroupPageVO {
     private String safetyDescription;
 
     private String universityName;
+
+    /** 院校图片 URL（按 universityId 联表补齐，可能为 null，前端需占位图兜底）。 */
+    private String universityImageUrl;
+
     private String cityName;
     private String enrollmentCode;
     private String groupCode;
