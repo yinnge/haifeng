@@ -7,8 +7,10 @@ import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
+import com.haifeng.common.entity.university.University;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
+import com.haifeng.common.mapper.university.UniversityMapper;
 import com.haifeng.common.service.algorithm.matcher.ConstraintMatcherService;
 import com.haifeng.common.service.algorithm.matcher.SubjectMatcher;
 import com.haifeng.common.service.algorithm.safety.SafetyLevelService;
@@ -32,6 +34,7 @@ class AdmissionQueryServiceImplTest {
     @Mock private GuestArchiveResolver archiveResolver;
     @Mock private AdmissionGroupMapper groupMapper;
     @Mock private AdmissionMajorScoreMapper majorMapper;
+    @Mock private UniversityMapper universityMapper;
     @Mock private SafetyLevelService safetyService;
     @Mock private ConstraintMatcherService constraintMatcher;
 
@@ -41,7 +44,7 @@ class AdmissionQueryServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new AdmissionQueryServiceImpl(archiveResolver, groupMapper, majorMapper,
-                new SubjectMatcher(), safetyService, constraintMatcher, new ObjectMapper());
+                universityMapper, new SubjectMatcher(), safetyService, constraintMatcher, new ObjectMapper());
         dto = new AdmissionGroupQueryDTO();
         dto.setBatch("本科批");
         dto.setSubjectFilter(true);
@@ -86,6 +89,24 @@ class AdmissionQueryServiceImplTest {
         assertThat(result.getTotal()).isEqualTo(2);
         assertThat(result.getRecords()).extracting(AdmissionGroupPageVO::getSourceYear)
                 .containsExactly((short) 2025, (short) 2024);
+    }
+
+    @Test
+    void fillsUniversityImageUrlForCurrentPage() {
+        AdmissionGroup group = AdmissionGroup.builder().id(1).year((short) 2026).province("山西")
+                .universityId(100L).subjects(List.of("理科")).requirementType("不限").build();
+        when(groupMapper.selectPageByCondition("山西", "本科批", (short) 2022, (short) 2026, true,
+                "{物理,化学,生物,理科}", null, null, null, null, "%本科批%", 10, 0))
+                .thenReturn(List.of(group));
+        when(groupMapper.countByCondition("山西", "本科批", (short) 2022, (short) 2026, true,
+                "{物理,化学,生物,理科}", null, null, null, null, "%本科批%")).thenReturn(1L);
+        when(universityMapper.selectList(any())).thenReturn(List.of(
+                University.builder().id(100L).imageUrl("https://cdn.example/logo.png").build()));
+
+        IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
+
+        assertThat(result.getRecords()).extracting(AdmissionGroupPageVO::getUniversityImageUrl)
+                .containsExactly("https://cdn.example/logo.png");
     }
 
     private static AdmissionGroup group(int id, int year) {

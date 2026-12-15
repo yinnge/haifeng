@@ -8,3 +8,9 @@ spring:
 
 server:
   port: ${ADMIN_PORT:18081}
+
+# 专业组/录取数据统一年份：导入时 t_admission_group.year 写入此常量，明细真实分数年份记入 history[].year。
+# 改年份时须同步刷库（见迁移 SQL）。
+haifeng:
+  admission:
+    unified-year: ${ADMISSION_UNIFIED_YEAR:2026}

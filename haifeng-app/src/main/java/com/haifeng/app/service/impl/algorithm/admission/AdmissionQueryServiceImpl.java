@@ -15,9 +15,11 @@ import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
 import com.haifeng.common.entity.algorithm.MajorHistoryItem;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
+import com.haifeng.common.entity.university.University;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
+import com.haifeng.common.mapper.university.UniversityMapper;
 import com.haifeng.common.response.ResultCode;
 import com.haifeng.common.service.algorithm.matcher.SubjectMatchResult;
 import com.haifeng.common.service.algorithm.matcher.SubjectMatcher;
@@ -43,6 +45,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     private final GuestArchiveResolver guestArchiveResolver;
     private final AdmissionGroupMapper admissionGroupMapper;
     private final AdmissionMajorScoreMapper admissionMajorScoreMapper;
+    private final UniversityMapper universityMapper;
     private final SubjectMatcher subjectMatcher;
     private final SafetyLevelService safetyLevelService;
     private final ConstraintMatcherService constraintMatcherService;
@@ -168,6 +171,9 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                     : loadMajorsByGroupIds(nonMaskedGroupIds);
         }
 
+        // 分页/筛选完成后才按 universityId 批量取图，避免安全系数筛选分支对全量候选组做无用查询
+        Map<Long, String> universityImageUrls = loadUniversityImageUrls(groups);
+
         List<AdmissionGroupPageVO> voList = new ArrayList<>();
         for (int i = 0; i < groups.size(); i++) {
             AdmissionGroup group = groups.get(i);
@@ -181,7 +187,8 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
             } else {
                 List<AdmissionMajorScore> majors =
                         majorsByGroupId.getOrDefault(group.getId(), Collections.emptyList());
-                voList.add(buildGroupVO(group, gaokao, userConstraints, majors, ctx, precomputedMaxSafety));
+                voList.add(buildGroupVO(group, gaokao, userConstraints, majors, ctx,
+                        precomputedMaxSafety, universityImageUrls));
             }
         }
 
@@ -209,6 +216,37 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
             for (AdmissionMajorScore major : majors) {
                 result.computeIfAbsent(major.getGroupId(), k -> new ArrayList<>()).add(major);
             }
+        }
+        return result;
+    }
+
+    /**
+     * 按当前页用到的 universityId 批量取院校图片。
+     * 只查 id/image_url 两列，走主键 IN（每页至多 size 个 id），不加载 tags 数组列等无关字段；
+     * 院校不存在或已下架（status != 1）时返回 null，由前端占位图兜底。
+     */
+    private Map<Long, String> loadUniversityImageUrls(List<AdmissionGroup> groups) {
+        if (groups == null || groups.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> universityIds = groups.stream()
+                .map(AdmissionGroup::getUniversityId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (universityIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<University> universities = universityMapper.selectList(
+                new LambdaQueryWrapper<University>()
+                        .select(University::getId, University::getImageUrl)
+                        .in(University::getId, universityIds)
+                        .eq(University::getStatus, 1)
+        );
+        // 注意：image_url 可空，Collectors.toMap 内部走 Map.merge 遇 null 会 NPE，这里显式 put
+        Map<Long, String> result = new HashMap<>();
+        for (University university : universities) {
+            result.put(university.getId(), university.getImageUrl());
         }
         return result;
     }
@@ -451,7 +489,8 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                                                List<String> userConstraints,
                                                List<AdmissionMajorScore> majors,
                                                SafetyBatchContext ctx,
-                                               Map<Integer, SafetyCalcResult> precomputedMaxSafety) {
+                                               Map<Integer, SafetyCalcResult> precomputedMaxSafety,
+                                               Map<Long, String> universityImageUrls) {
         SubjectMatchResult matchResult = subjectMatcher.match(gaokao, group);
         short minYear = historyStartYear(group);
 
@@ -474,6 +513,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .levelShort(maxSafety.getLevelShort())
                 .safetyDescription(maxSafety.getSafetyDescription())
                 .universityName(group.getUniversityName())
+                .universityImageUrl(universityImageUrls.get(group.getUniversityId()))
                 .cityName(group.getCityName())
                 .enrollmentCode(group.getEnrollmentCode())
                 .groupCode(group.getGroupCode())

@@ -9,6 +9,12 @@ spring:
 server:
   port: ${APP_PORT:18080}
 
+# 专业组/录取数据统一年份：全表 t_admission_group.year 与档案年份共用此常量。
+# 改年份时须同步刷库（见迁移 SQL）并把新一年分数导入到已有组 history。
+haifeng:
+  admission:
+    unified-year: ${ADMISSION_UNIFIED_YEAR:2026}
+
 deepseek:
   base-url: https://api.deepseek.com
   model: deepseek-v4-flash

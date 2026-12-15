@@ -19,7 +19,12 @@ docs/
 .settings/
 
 # 构建产物（本地已构建的 target 不进镜像上下文）
-**/target/
+# 严禁写 **/target/：它会把源码包 haifeng-app/src/main/java/com/haifeng/app/service/impl/favorite/target/
+# 一起排除，导致 9 个 FavoriteTargetValidator 实现不进构建上下文，
+# 线上 jar 里 Registry 拿不到 bean → 所有收藏都报 404「收藏目标不存在或已下架」。
+# 只精确排除仓库根与一级模块下的构建产物目录：
+/target/
+/*/target/
 **/dist/
 
 # 环境变量（绝不允许进镜像）
