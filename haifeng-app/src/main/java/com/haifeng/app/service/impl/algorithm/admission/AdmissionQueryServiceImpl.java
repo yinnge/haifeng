@@ -7,8 +7,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haifeng.app.converter.SubjectsArrayConverter;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
+import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
+import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
 import com.haifeng.app.vo.algorithm.admission.YearScoreVO;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
@@ -16,11 +18,15 @@ import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
 import com.haifeng.common.entity.algorithm.MajorHistoryItem;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.entity.university.University;
+import com.haifeng.common.entity.user.MemberFavorite;
+import com.haifeng.common.enums.FavoriteTargetType;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
 import com.haifeng.common.mapper.university.UniversityMapper;
+import com.haifeng.common.mapper.user.MemberFavoriteMapper;
 import com.haifeng.common.response.ResultCode;
+import com.haifeng.common.util.SecurityUtil;
 import com.haifeng.common.service.algorithm.matcher.SubjectMatchResult;
 import com.haifeng.common.service.algorithm.matcher.SubjectMatcher;
 import com.haifeng.common.service.algorithm.safety.SafetyLevelService;
@@ -46,6 +52,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     private final AdmissionGroupMapper admissionGroupMapper;
     private final AdmissionMajorScoreMapper admissionMajorScoreMapper;
     private final UniversityMapper universityMapper;
+    private final MemberFavoriteMapper memberFavoriteMapper;
     private final SubjectMatcher subjectMatcher;
     private final SafetyLevelService safetyLevelService;
     private final ConstraintMatcherService constraintMatcherService;
@@ -171,8 +178,8 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                     : loadMajorsByGroupIds(nonMaskedGroupIds);
         }
 
-        // 分页/筛选完成后才按 universityId 批量取图，避免安全系数筛选分支对全量候选组做无用查询
-        Map<Long, String> universityImageUrls = loadUniversityImageUrls(groups);
+        // 分页/筛选完成后才按 universityId 批量取院校属性，避免安全系数筛选分支对全量候选组做无用查询
+        Map<Long, University> universities = loadUniversities(groups);
 
         List<AdmissionGroupPageVO> voList = new ArrayList<>();
         for (int i = 0; i < groups.size(); i++) {
@@ -188,7 +195,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 List<AdmissionMajorScore> majors =
                         majorsByGroupId.getOrDefault(group.getId(), Collections.emptyList());
                 voList.add(buildGroupVO(group, gaokao, userConstraints, majors, ctx,
-                        precomputedMaxSafety, universityImageUrls));
+                        precomputedMaxSafety, universities));
             }
         }
 
@@ -221,11 +228,15 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     }
 
     /**
-     * 按当前页用到的 universityId 批量取院校图片。
-     * 只查 id/image_url 两列，走主键 IN（每页至多 size 个 id），不加载 tags 数组列等无关字段；
-     * 院校不存在或已下架（status != 1）时返回 null，由前端占位图兜底。
+     * 按当前页用到的 universityId 批量取院校属性（图片 + 供条件筛选的院校字段）。
+     * 走主键 IN（每页至多 size 个 id），一次查询补齐 imageUrl / provinceName / category / nature /
+     * recommendationRate / hasDoctorate / hasMaster / department / tags / famousUnion；
+     * 院校不存在或已下架（status != 1）时不入 map，对应字段为 null，前端图片需占位兜底。
+     * <p>
+     * tags / famousUnion 为 text[]，实体已挂 StringListTypeHandler + autoResultMap=true，
+     * 走 MP 内置 selectList（非自定义 @Select）即可正确映射为 List&lt;String&gt;。
      */
-    private Map<Long, String> loadUniversityImageUrls(List<AdmissionGroup> groups) {
+    private Map<Long, University> loadUniversities(List<AdmissionGroup> groups) {
         if (groups == null || groups.isEmpty()) {
             return Collections.emptyMap();
         }
@@ -239,14 +250,25 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         }
         List<University> universities = universityMapper.selectList(
                 new LambdaQueryWrapper<University>()
-                        .select(University::getId, University::getImageUrl)
+                        .select(
+                                University::getId,
+                                University::getImageUrl,
+                                University::getProvinceName,
+                                University::getCategory,
+                                University::getNature,
+                                University::getRecommendationRate,
+                                University::getHasDoctorate,
+                                University::getHasMaster,
+                                University::getDepartment,
+                                University::getTags,
+                                University::getFamousUnion
+                        )
                         .in(University::getId, universityIds)
                         .eq(University::getStatus, 1)
         );
-        // 注意：image_url 可空，Collectors.toMap 内部走 Map.merge 遇 null 会 NPE，这里显式 put
-        Map<Long, String> result = new HashMap<>();
+        Map<Long, University> result = new HashMap<>();
         for (University university : universities) {
-            result.put(university.getId(), university.getImageUrl());
+            result.put(university.getId(), university);
         }
         return result;
     }
@@ -307,6 +329,91 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                         .in(AdmissionGroup::getId, ids)
         );
         return found.stream().map(AdmissionGroup::getId).collect(Collectors.toList());
+    }
+
+    @Override
+    public FavoriteGroupsVO favoriteGroups(GuestArchiveQueryDTO dto) {
+        Long memberId = SecurityUtil.getCurrentMemberId();
+        if (memberId == null) {
+            throw new BusinessException(ResultCode.UNAUTHORIZED);
+        }
+
+        // 1. 取该用户全部专业组收藏（不分页），按收藏时间倒序；targetId 为 Long，存储时即 group 的 Integer id
+        List<MemberFavorite> favorites = memberFavoriteMapper.selectList(
+                new LambdaQueryWrapper<MemberFavorite>()
+                        .select(MemberFavorite::getTargetId)
+                        .eq(MemberFavorite::getMemberId, memberId)
+                        .eq(MemberFavorite::getTargetType, FavoriteTargetType.ADMISSION_GROUP)
+                        .orderByDesc(MemberFavorite::getCreatedAt)
+                        .orderByDesc(MemberFavorite::getId)
+        );
+        if (favorites.isEmpty()) {
+            return emptyFavoriteGroups();
+        }
+        List<Integer> groupIds = favorites.stream()
+                .map(MemberFavorite::getTargetId)
+                .filter(Objects::nonNull)
+                .map(Long::intValue)
+                .distinct()
+                .collect(Collectors.toList());
+        if (groupIds.isEmpty()) {
+            return emptyFavoriteGroups();
+        }
+
+        // 2. 按 id 批量取组；全局逻辑删除自动过滤已下架的组，物理删除则直接查不到。保持收藏顺序
+        List<AdmissionGroup> groups = admissionGroupMapper.selectList(
+                new LambdaQueryWrapper<AdmissionGroup>().in(AdmissionGroup::getId, groupIds));
+        Map<Integer, AdmissionGroup> groupById = groups.stream()
+                .collect(Collectors.toMap(AdmissionGroup::getId, g -> g, (a, b) -> a, LinkedHashMap::new));
+        List<AdmissionGroup> orderedGroups = groupIds.stream()
+                .map(groupById::get)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+        // 收藏记录仍在但组已不存在 = 后台下架/删除，单独返回让前端提示并清理，避免静默消失
+        List<Long> invalidIds = groupIds.stream()
+                .filter(id -> !groupById.containsKey(id))
+                .map(Integer::longValue)
+                .collect(Collectors.toList());
+        if (orderedGroups.isEmpty()) {
+            // 全部失效时无需解析档案（没有组可算安全系数），直接返回失效清单
+            return FavoriteGroupsVO.builder()
+                    .groups(Collections.emptyList())
+                    .invalidIds(invalidIds)
+                    .build();
+        }
+
+        // 3. 档案解析（登录用户用服务端档案，缺失时用请求携带的游客档案）
+        MemberGaokao gaokao = guestArchiveResolver.resolve(dto);
+        if (gaokao == null) {
+            throw new BusinessException(ResultCode.GAOKAO_ARCHIVE_NOT_FOUND);
+        }
+
+        // 4. 复用 pageGroups 的批量预取与 VO 构建逻辑，安全系数口径与专业组列表完全一致
+        List<Integer> validIds = orderedGroups.stream()
+                .map(AdmissionGroup::getId)
+                .collect(Collectors.toList());
+        List<String> userConstraints = constraintMatcherService.matchConstraints(gaokao);
+        SafetyBatchContext ctx = safetyLevelService.buildBatchContext(gaokao, userConstraints);
+        Map<Integer, List<AdmissionMajorScore>> majorsByGroupId = loadMajorsByGroupIds(validIds);
+        Map<Long, University> universities = loadUniversities(orderedGroups);
+
+        List<AdmissionGroupPageVO> voList = new ArrayList<>(orderedGroups.size());
+        for (AdmissionGroup group : orderedGroups) {
+            List<AdmissionMajorScore> majors =
+                    majorsByGroupId.getOrDefault(group.getId(), Collections.emptyList());
+            voList.add(buildGroupVO(group, gaokao, userConstraints, majors, ctx, null, universities));
+        }
+        return FavoriteGroupsVO.builder()
+                .groups(voList)
+                .invalidIds(invalidIds)
+                .build();
+    }
+
+    private FavoriteGroupsVO emptyFavoriteGroups() {
+        return FavoriteGroupsVO.builder()
+                .groups(Collections.emptyList())
+                .invalidIds(Collections.emptyList())
+                .build();
     }
 
     @Override
@@ -490,7 +597,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                                                List<AdmissionMajorScore> majors,
                                                SafetyBatchContext ctx,
                                                Map<Integer, SafetyCalcResult> precomputedMaxSafety,
-                                               Map<Long, String> universityImageUrls) {
+                                               Map<Long, University> universities) {
         SubjectMatchResult matchResult = subjectMatcher.match(gaokao, group);
         short minYear = historyStartYear(group);
 
@@ -504,6 +611,9 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
             maxSafety = calculateGroupMaxSafety(group, gaokao, userConstraints, majors, minYear, ctx);
         }
 
+        // 院校属性按 universityId 从批量预取结果中取，院校缺失/下架时为 null
+        University university = universities.get(group.getUniversityId());
+
         return AdmissionGroupPageVO.builder()
                 .id(group.getId())
                 .sourceYear(group.getYear())
@@ -513,7 +623,16 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .levelShort(maxSafety.getLevelShort())
                 .safetyDescription(maxSafety.getSafetyDescription())
                 .universityName(group.getUniversityName())
-                .universityImageUrl(universityImageUrls.get(group.getUniversityId()))
+                .universityImageUrl(university != null ? university.getImageUrl() : null)
+                .provinceName(university != null ? university.getProvinceName() : null)
+                .category(university != null ? university.getCategory() : null)
+                .nature(university != null ? university.getNature() : null)
+                .recommendationRate(university != null ? university.getRecommendationRate() : null)
+                .hasDoctorate(university != null ? university.getHasDoctorate() : null)
+                .hasMaster(university != null ? university.getHasMaster() : null)
+                .department(university != null ? university.getDepartment() : null)
+                .tags(university != null ? university.getTags() : null)
+                .famousUnion(university != null ? university.getFamousUnion() : null)
                 .cityName(group.getCityName())
                 .enrollmentCode(group.getEnrollmentCode())
                 .groupCode(group.getGroupCode())

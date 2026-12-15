@@ -3,8 +3,10 @@ package com.haifeng.app.service.algorithm.admission;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
+import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
+import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 
 import java.util.List;
 
@@ -24,4 +26,11 @@ public interface AdmissionQueryService {
      * 批量校验专业组是否仍存在于目录，返回仍有效的组 id 列表。
      */
     List<Integer> listExistingGroupIds(List<Integer> ids);
+
+    /**
+     * 查询当前登录用户收藏的专业组，复用档案计算安全系数后返回完整 VO。
+     * 集合来自 t_member_favorite（targetType=admission_group），按收藏时间倒序；
+     * 已下架/删除的组不再出现在 groups，其收藏 id 通过 invalidIds 返回供前端提示清理。需登录。
+     */
+    FavoriteGroupsVO favoriteGroups(GuestArchiveQueryDTO dto);
 }

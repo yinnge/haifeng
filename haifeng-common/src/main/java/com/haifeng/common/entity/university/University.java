@@ -52,7 +52,9 @@ public class University {
     @TableField(typeHandler = StringListTypeHandler.class)
     private List<String> tags;
 
-    private String famousUnion;
+    /** 知名联盟数组（可多值，如 C9/E9/华东五校），DB 列为 text[] */
+    @TableField(typeHandler = StringListTypeHandler.class)
+    private List<String> famousUnion;
 
     private String imageUrl;
 

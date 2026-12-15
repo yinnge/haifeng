@@ -53,7 +53,8 @@ public class UniversityDetailVO implements Serializable {
 
     private List<String> tags;
 
-    private String famousUnion;
+    /** 知名联盟数组（可多值） */
+    private List<String> famousUnion;
 
     private String imageUrl;
 

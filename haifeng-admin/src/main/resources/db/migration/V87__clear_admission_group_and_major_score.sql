@@ -16,9 +16,11 @@
 --    上线清一次库；日后若需再次清空，须新增更高版本号（V88...）脚本，
 --    不要修改本文件内容，否则 checksum 校验失败导致启动报错。
 --
--- 外键：t_admission_major_score.group_id -> t_admission_group(id) ON DELETE CASCADE，
---       故先清子表再清主表；不使用 CASCADE，避免波及可能的其它引用表。
+-- 外键：t_admission_major_score.group_id -> t_admission_group(id) ON DELETE CASCADE。
+-- ⚠️ PostgreSQL 的 TRUNCATE 只看外键约束不看数据：即使先清空子表，
+--    再单独 TRUNCATE 主表仍会报「cannot truncate a table referenced in a
+--    foreign key constraint」。必须单条语句同时截断两张表（PG 原生建议，
+--    比 CASCADE 波及面小）。不使用 CASCADE，避免波及可能的其它引用表。
 -- ============================================================
 
-TRUNCATE TABLE t_admission_major_score RESTART IDENTITY;
-TRUNCATE TABLE t_admission_group RESTART IDENTITY;
+TRUNCATE TABLE t_admission_major_score, t_admission_group RESTART IDENTITY;

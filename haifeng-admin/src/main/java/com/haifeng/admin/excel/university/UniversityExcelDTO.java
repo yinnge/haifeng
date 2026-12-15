@@ -49,8 +49,9 @@ public class UniversityExcelDTO {
     @ExcelProperty(value = "院校标签", converter = StringArrayConverter.class)
     private List<String> tags;
 
-    @ExcelProperty("知名联盟")
-    private String famousUnion;
+    /** 知名联盟：中英文逗号分隔多值，解析为数组（与 DB text[] 对齐） */
+    @ExcelProperty(value = "知名联盟", converter = StringArrayConverter.class)
+    private List<String> famousUnion;
 
     @ExcelProperty("院校图片URL")
     private String imageUrl;

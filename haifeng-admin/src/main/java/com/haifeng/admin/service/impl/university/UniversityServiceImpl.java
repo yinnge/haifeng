@@ -507,7 +507,12 @@ public class UniversityServiceImpl implements UniversityService {
             checkLength(dto.getEducationLevel(), "办学层次", 50, rowNum, errors);
             checkLength(dto.getNature(), "院校性质", 50, rowNum, errors);
             checkLength(dto.getDepartment(), "隶属部门", 100, rowNum, errors);
-            checkLength(dto.getFamousUnion(), "知名联盟", 50, rowNum, errors);
+            // 知名联盟为 text[] 数组：逐元素校验长度
+            if (dto.getFamousUnion() != null) {
+                for (String f : dto.getFamousUnion()) {
+                    checkLength(f, "知名联盟", 50, rowNum, errors);
+                }
+            }
             checkLength(dto.getImageUrl(), "院校图片URL", 500, rowNum, errors);
             if (errors.size() > errBefore) {
                 continue;
@@ -655,7 +660,7 @@ public class UniversityServiceImpl implements UniversityService {
         if (isBlankList(db.getTags()) && !isBlankList(dto.getTags())) {
             db.setTags(dto.getTags());
         }
-        if (db.getFamousUnion() == null) {
+        if (isBlankList(db.getFamousUnion()) && !isBlankList(dto.getFamousUnion())) {
             db.setFamousUnion(dto.getFamousUnion());
         }
         if (db.getImageUrl() == null) {

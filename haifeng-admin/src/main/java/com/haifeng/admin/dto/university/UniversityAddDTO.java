@@ -48,7 +48,7 @@ public class UniversityAddDTO {
 
     private List<String> tags;
 
-    private String famousUnion;
+    private List<String> famousUnion;
 
     private String imageUrl;
 

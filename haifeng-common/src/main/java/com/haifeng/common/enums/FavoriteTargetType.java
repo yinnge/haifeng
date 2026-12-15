@@ -20,7 +20,9 @@ public enum FavoriteTargetType {
     CERTIFICATE("certificate", "证书"),
     ENTERPRISE("enterprise", "企业"),
     INDUSTRY("industry", "行业"),
-    FILE_INFO("file_info", "文件");
+    FILE_INFO("file_info", "文件"),
+    /** 高考专业组（t_admission_group） */
+    ADMISSION_GROUP("admission_group", "专业组");
 
     @EnumValue
     private final String value;

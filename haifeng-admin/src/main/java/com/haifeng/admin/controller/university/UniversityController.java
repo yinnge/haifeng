@@ -210,8 +210,7 @@ public class UniversityController {
     @PostMapping("/import")
     @OperationLog(module = "院校管理", action = "导入院校主表数据")
     public R<ImportResultVO> importUniversities(@RequestParam("file") MultipartFile file) {
-        universityService.importUniversities(file);
-        return R.ok();
+        return R.ok(universityService.importUniversities(file));
     }
 
     /**
@@ -220,7 +219,6 @@ public class UniversityController {
     @PostMapping("/import-detail")
     @OperationLog(module = "院校管理", action = "导入院校详情数据")
     public R<ImportResultVO> importUniversityDetails(@RequestParam("file") MultipartFile file) {
-        universityService.importUniversityDetails(file);
-        return R.ok();
+        return R.ok(universityService.importUniversityDetails(file));
     }
 }

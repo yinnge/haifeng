@@ -32,6 +32,23 @@ public class AdmissionGroupPageVO {
     /** 院校图片 URL（按 universityId 联表补齐，可能为 null，前端需占位图兜底）。 */
     private String universityImageUrl;
 
+    // ===== 以下为按 universityId 从院校主表补齐的院校属性，供前端按院校条件筛选专业组 =====
+    /** 省份（DB 裸值，如 北京 / 广西） */
+    private String provinceName;
+    /** 院校类别（单值，如 综合/理工） */
+    private String category;
+    /** 院校性质（公办/民办/中外合作） */
+    private String nature;
+    /** 推免率（百分比） */
+    private BigDecimal recommendationRate;
+    private Boolean hasDoctorate;
+    private Boolean hasMaster;
+    /** 隶属部门 */
+    private String department;
+    private List<String> tags;
+    /** 知名联盟数组（可多值） */
+    private List<String> famousUnion;
+
     private String cityName;
     private String enrollmentCode;
     private String groupCode;
