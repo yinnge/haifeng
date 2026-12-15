@@ -3,6 +3,7 @@ package com.haifeng.app.controller.algorithm.admission;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
+import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
@@ -39,6 +40,16 @@ public class AdmissionQueryController {
     @GetMapping("/major/page")
     public R<IPage<AdmissionMajorPageVO>> pageMajors(@Valid AdmissionMajorQueryDTO dto) {
         return R.ok(admissionQueryService.pageMajors(dto));
+    }
+
+    /**
+     * 查询当前登录用户收藏的专业组（带档案计算的安全系数，按收藏时间倒序）。
+     * 免筛选条件；档案以服务端为准，游客参数仅作兜底。需登录。
+     */
+    @RequireLogin
+    @GetMapping("/group/favorites")
+    public R<List<AdmissionGroupPageVO>> favoriteGroups(@Valid GuestArchiveQueryDTO dto) {
+        return R.ok(admissionQueryService.favoriteGroups(dto));
     }
 
     /**

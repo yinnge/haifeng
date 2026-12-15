@@ -35,6 +35,7 @@ class AdmissionQueryServiceImplTest {
     @Mock private AdmissionGroupMapper groupMapper;
     @Mock private AdmissionMajorScoreMapper majorMapper;
     @Mock private UniversityMapper universityMapper;
+    @Mock private com.haifeng.common.mapper.user.MemberFavoriteMapper memberFavoriteMapper;
     @Mock private SafetyLevelService safetyService;
     @Mock private ConstraintMatcherService constraintMatcher;
 
@@ -44,7 +45,8 @@ class AdmissionQueryServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new AdmissionQueryServiceImpl(archiveResolver, groupMapper, majorMapper,
-                universityMapper, new SubjectMatcher(), safetyService, constraintMatcher, new ObjectMapper());
+                universityMapper, memberFavoriteMapper, new SubjectMatcher(), safetyService,
+                constraintMatcher, new ObjectMapper());
         dto = new AdmissionGroupQueryDTO();
         dto.setBatch("本科批");
         dto.setSubjectFilter(true);
@@ -101,12 +103,27 @@ class AdmissionQueryServiceImplTest {
         when(groupMapper.countByCondition("山西", "本科批", (short) 2022, (short) 2026, true,
                 "{物理,化学,生物,理科}", null, null, null, null, "%本科批%")).thenReturn(1L);
         when(universityMapper.selectList(any())).thenReturn(List.of(
-                University.builder().id(100L).imageUrl("https://cdn.example/logo.png").build()));
+                University.builder().id(100L).imageUrl("https://cdn.example/logo.png")
+                        .provinceName("北京").category("综合").nature("公办")
+                        .recommendationRate(new BigDecimal("15.50"))
+                        .hasDoctorate(true).hasMaster(true).department("教育部")
+                        .tags(List.of("985", "211")).famousUnion(List.of("C9", "华东五校"))
+                        .build()));
 
         IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
 
         assertThat(result.getRecords()).extracting(AdmissionGroupPageVO::getUniversityImageUrl)
                 .containsExactly("https://cdn.example/logo.png");
+        AdmissionGroupPageVO vo = result.getRecords().get(0);
+        assertThat(vo.getProvinceName()).isEqualTo("北京");
+        assertThat(vo.getCategory()).isEqualTo("综合");
+        assertThat(vo.getNature()).isEqualTo("公办");
+        assertThat(vo.getRecommendationRate()).isEqualByComparingTo(new BigDecimal("15.50"));
+        assertThat(vo.getHasDoctorate()).isTrue();
+        assertThat(vo.getHasMaster()).isTrue();
+        assertThat(vo.getDepartment()).isEqualTo("教育部");
+        assertThat(vo.getTags()).containsExactly("985", "211");
+        assertThat(vo.getFamousUnion()).containsExactly("C9", "华东五校");
     }
 
     private static AdmissionGroup group(int id, int year) {
