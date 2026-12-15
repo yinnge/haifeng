@@ -6,6 +6,7 @@ import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
+import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 
 import java.util.List;
 
@@ -29,7 +30,7 @@ public interface AdmissionQueryService {
     /**
      * 查询当前登录用户收藏的专业组，复用档案计算安全系数后返回完整 VO。
      * 集合来自 t_member_favorite（targetType=admission_group），按收藏时间倒序；
-     * 已下架/删除的组经全局逻辑删除过滤后自动剔除。需登录。
+     * 已下架/删除的组不再出现在 groups，其收藏 id 通过 invalidIds 返回供前端提示清理。需登录。
      */
-    List<AdmissionGroupPageVO> favoriteGroups(GuestArchiveQueryDTO dto);
+    FavoriteGroupsVO favoriteGroups(GuestArchiveQueryDTO dto);
 }

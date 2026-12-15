@@ -10,6 +10,7 @@ import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
+import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
 import com.haifeng.app.vo.algorithm.admission.YearScoreVO;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
@@ -331,7 +332,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     }
 
     @Override
-    public List<AdmissionGroupPageVO> favoriteGroups(GuestArchiveQueryDTO dto) {
+    public FavoriteGroupsVO favoriteGroups(GuestArchiveQueryDTO dto) {
         Long memberId = SecurityUtil.getCurrentMemberId();
         if (memberId == null) {
             throw new BusinessException(ResultCode.UNAUTHORIZED);
@@ -347,7 +348,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                         .orderByDesc(MemberFavorite::getId)
         );
         if (favorites.isEmpty()) {
-            return Collections.emptyList();
+            return emptyFavoriteGroups();
         }
         List<Integer> groupIds = favorites.stream()
                 .map(MemberFavorite::getTargetId)
@@ -356,32 +357,44 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .distinct()
                 .collect(Collectors.toList());
         if (groupIds.isEmpty()) {
-            return Collections.emptyList();
+            return emptyFavoriteGroups();
         }
 
-        // 2. 档案解析（登录用户用服务端档案，缺失时用请求携带的游客档案）
-        MemberGaokao gaokao = guestArchiveResolver.resolve(dto);
-        if (gaokao == null) {
-            throw new BusinessException(ResultCode.GAOKAO_ARCHIVE_NOT_FOUND);
-        }
-
-        // 3. 按 id 批量取组；全局逻辑删除自动过滤已下架的收藏组。保持收藏顺序
+        // 2. 按 id 批量取组；全局逻辑删除自动过滤已下架的组，物理删除则直接查不到。保持收藏顺序
         List<AdmissionGroup> groups = admissionGroupMapper.selectList(
                 new LambdaQueryWrapper<AdmissionGroup>().in(AdmissionGroup::getId, groupIds));
-        if (groups.isEmpty()) {
-            return Collections.emptyList();
-        }
         Map<Integer, AdmissionGroup> groupById = groups.stream()
                 .collect(Collectors.toMap(AdmissionGroup::getId, g -> g, (a, b) -> a, LinkedHashMap::new));
         List<AdmissionGroup> orderedGroups = groupIds.stream()
                 .map(groupById::get)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toList());
+        // 收藏记录仍在但组已不存在 = 后台下架/删除，单独返回让前端提示并清理，避免静默消失
+        List<Long> invalidIds = groupIds.stream()
+                .filter(id -> !groupById.containsKey(id))
+                .map(Integer::longValue)
+                .collect(Collectors.toList());
+        if (orderedGroups.isEmpty()) {
+            // 全部失效时无需解析档案（没有组可算安全系数），直接返回失效清单
+            return FavoriteGroupsVO.builder()
+                    .groups(Collections.emptyList())
+                    .invalidIds(invalidIds)
+                    .build();
+        }
+
+        // 3. 档案解析（登录用户用服务端档案，缺失时用请求携带的游客档案）
+        MemberGaokao gaokao = guestArchiveResolver.resolve(dto);
+        if (gaokao == null) {
+            throw new BusinessException(ResultCode.GAOKAO_ARCHIVE_NOT_FOUND);
+        }
 
         // 4. 复用 pageGroups 的批量预取与 VO 构建逻辑，安全系数口径与专业组列表完全一致
+        List<Integer> validIds = orderedGroups.stream()
+                .map(AdmissionGroup::getId)
+                .collect(Collectors.toList());
         List<String> userConstraints = constraintMatcherService.matchConstraints(gaokao);
         SafetyBatchContext ctx = safetyLevelService.buildBatchContext(gaokao, userConstraints);
-        Map<Integer, List<AdmissionMajorScore>> majorsByGroupId = loadMajorsByGroupIds(groupIds);
+        Map<Integer, List<AdmissionMajorScore>> majorsByGroupId = loadMajorsByGroupIds(validIds);
         Map<Long, University> universities = loadUniversities(orderedGroups);
 
         List<AdmissionGroupPageVO> voList = new ArrayList<>(orderedGroups.size());
@@ -390,7 +403,17 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                     majorsByGroupId.getOrDefault(group.getId(), Collections.emptyList());
             voList.add(buildGroupVO(group, gaokao, userConstraints, majors, ctx, null, universities));
         }
-        return voList;
+        return FavoriteGroupsVO.builder()
+                .groups(voList)
+                .invalidIds(invalidIds)
+                .build();
+    }
+
+    private FavoriteGroupsVO emptyFavoriteGroups() {
+        return FavoriteGroupsVO.builder()
+                .groups(Collections.emptyList())
+                .invalidIds(Collections.emptyList())
+                .build();
     }
 
     @Override

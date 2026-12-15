@@ -7,6 +7,7 @@ import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
+import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 import com.haifeng.common.annotation.RequireLogin;
 import com.haifeng.common.response.R;
 import jakarta.validation.Valid;
@@ -48,7 +49,7 @@ public class AdmissionQueryController {
      */
     @RequireLogin
     @GetMapping("/group/favorites")
-    public R<List<AdmissionGroupPageVO>> favoriteGroups(@Valid GuestArchiveQueryDTO dto) {
+    public R<FavoriteGroupsVO> favoriteGroups(@Valid GuestArchiveQueryDTO dto) {
         return R.ok(admissionQueryService.favoriteGroups(dto));
     }
 
