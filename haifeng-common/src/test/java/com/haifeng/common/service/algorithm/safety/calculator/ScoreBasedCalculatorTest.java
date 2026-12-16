@@ -3,7 +3,7 @@ package com.haifeng.common.service.algorithm.safety.calculator;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.GaokaoConfig;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
-import com.haifeng.common.mapper.algorithm.GaokaoConfigMapper;
+import com.haifeng.common.service.algorithm.config.GaokaoConfigCache;
 import com.haifeng.common.service.algorithm.ProvinceReformService;
 import com.haifeng.common.service.algorithm.safety.BatchLineResolver;
 import com.haifeng.common.service.algorithm.safety.dto.BaseScoreResult;
@@ -47,7 +47,7 @@ class ScoreBasedCalculatorTest {
     private ProvinceReformService provinceReformService;
 
     @Mock
-    private GaokaoConfigMapper gaokaoConfigMapper;
+    private GaokaoConfigCache gaokaoConfigCache;
 
     @Mock
     private BatchLineResolver batchLineResolver;
@@ -109,7 +109,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("历史记录全是空壳：判为数据不足，不给具体系数")
     void allEmptyHistoryIsInsufficient() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         List<AdmissionGroup> history = new ArrayList<>();
         for (int year = USER_YEAR - 1; year >= USER_YEAR - 5; year--) {
             history.add(history(year, null, null, null));
@@ -125,7 +125,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("只有 1 条陈旧年份的数据：覆盖率 0.8/3.0 < 0.30，判为数据不足")
     void singleOldYearIsInsufficient() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         List<AdmissionGroup> history = Collections.singletonList(
                 history(USER_YEAR - 2, 20000, null, null));
 
@@ -138,7 +138,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("近 1 年有完整位次：覆盖率 1.0/3.0，正常输出系数")
     void recentYearIsEnough() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         List<AdmissionGroup> history = Collections.singletonList(
                 history(USER_YEAR - 1, 20000, 19000, 18000));
 
@@ -152,7 +152,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("中位位次缺失但有最高位次：用 (最低+最高)/2，与直接给中位位次结果一致")
     void missingAvgRankUsesRangeMidpoint() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
 
         BaseScoreResult withAvgRank = calculator.calculate(gaokao(),
                 List.of(history(USER_YEAR - 1, 20000, 19000, 18000)), null, null, BATCH);
@@ -167,10 +167,10 @@ class ScoreBasedCalculatorTest {
     void configurableFallbackFactor() {
         List<AdmissionGroup> history = List.of(history(USER_YEAR - 1, 20000, null, null));
 
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         BaseScoreResult withDefault = calculator.calculate(gaokao(), history, null, null, BATCH);
 
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.850"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.850"));
         BaseScoreResult withLegacy = calculator.calculate(gaokao(), history, null, null, BATCH);
 
         assertThat(withDefault.isInsufficient()).isFalse();
@@ -181,7 +181,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("用户档案既无位次也无省控线：判为数据不足，而不是返回 0.5")
     void missingUserProfileIsInsufficient() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         MemberGaokao noRank = MemberGaokao.builder()
                 .gaokaoYear(USER_YEAR)
                 .gaokaoProvince("山西")
@@ -197,7 +197,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("省控线为 0 视为缺失：不得算出 minScore-0 的假线差")
     void zeroBatchLineIsTreatedAsMissing() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         MemberGaokao withZeroLine = MemberGaokao.builder()
                 .gaokaoYear(USER_YEAR)
                 .gaokaoProvince("山西")
@@ -230,7 +230,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("线差按历史年份自己的批次线计算：用当年线比统一用用户线更保守/更激进，结果必须不同")
     void historyLineUsesOwnYear() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         List<AdmissionGroup> history = List.of(
                 AdmissionGroup.builder().year((short) 2024).minScore(560).minRank(5000).build(),
                 AdmissionGroup.builder().year((short) 2025).minScore(570).minRank(4500).build());
@@ -267,7 +267,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("质量收缩有上限：只有 1 年历史且位次远优于历史时，仍可输出\"保\"级（>0.70）")
     void qualityPullIsCapped() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         MemberGaokao strong = MemberGaokao.builder()
                 .gaokaoYear(USER_YEAR)
                 .gaokaoProvince("山西")
@@ -285,7 +285,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("算法全局配置缺失：判为数据不足，不猜测")
     void missingConfigIsInsufficient() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(null);
+        when(gaokaoConfigCache.get()).thenReturn(null);
 
         BaseScoreResult result = calculator.calculate(gaokao(),
                 List.of(history(USER_YEAR - 1, 20000, 19000, 18000)), null, null, BATCH);
@@ -296,7 +296,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("用户档案没有省控线时只剩位次分量：完整度按\"期望的分量\"算")
     void singleComponentProfileIsFullyComplete() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         List<AdmissionGroup> history = List.of(history(USER_YEAR - 1, 20000, 19000, 18000));
 
         BaseScoreResult result = calculator.calculate(gaokao(), history, null, null, BATCH);
@@ -308,7 +308,7 @@ class ScoreBasedCalculatorTest {
     @Test
     @DisplayName("有最低分但缺最低位次：同一年只拿到一半字段，完整度应下降")
     void partialFieldsLowerCompleteness() {
-        when(gaokaoConfigMapper.selectSingleton()).thenReturn(config("0.950"));
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
         MemberGaokao withLine = MemberGaokao.builder()
                 .gaokaoYear(USER_YEAR)
                 .gaokaoProvince("山西")

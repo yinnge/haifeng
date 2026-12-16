@@ -14,6 +14,9 @@ public class AdmissionGroupPageVO {
     /** 专业组目录的来源年份（与考生的高考年份独立）。 */
     private Short sourceYear;
 
+    /** 目录来源年份的实际录取人数，不是本年计划招生人数。 */
+    private Integer admissionCount;
+
     /** 早于考生高考年份的目录仅供历史参考。 */
     private Boolean historicalReference;
     private Boolean masked;
@@ -39,6 +42,8 @@ public class AdmissionGroupPageVO {
     private String category;
     /** 院校性质（公办/民办/中外合作） */
     private String nature;
+    /** 院校层次，如本科、专科 */
+    private String educationLevel;
     /** 推免率（百分比） */
     private BigDecimal recommendationRate;
     private Boolean hasDoctorate;

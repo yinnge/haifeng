@@ -1,9 +1,7 @@
 package com.haifeng.app.controller.algorithm;
 
-import com.haifeng.app.dto.algorithm.CheckGroupDTO;
 import com.haifeng.app.dto.algorithm.ConstraintCodesDTO;
 import com.haifeng.app.service.algorithm.ConstraintService;
-import com.haifeng.app.vo.algorithm.CheckGroupResultVO;
 import com.haifeng.app.vo.algorithm.ConstraintDetailsVO;
 import com.haifeng.app.vo.algorithm.ConstraintMatchVO;
 import com.haifeng.common.annotation.RateLimit;
@@ -42,14 +40,5 @@ public class ConstraintController {
     @PostMapping("/details")
     public R<ConstraintDetailsVO> getConstraintDetails(@Valid @RequestBody ConstraintCodesDTO dto) {
         return R.ok(constraintService.getConstraintDetails(dto.getCodes()));
-    }
-
-    /**
-     * 校验当前用户是否满足专业组约束
-     */
-    @RateLimit(value = 20, time = 60)
-    @PostMapping("/check-group")
-    public R<CheckGroupResultVO> checkGroupConstraints(@Valid @RequestBody CheckGroupDTO dto) {
-        return R.ok(constraintService.checkGroupConstraints(dto.getGroupId()));
     }
 }

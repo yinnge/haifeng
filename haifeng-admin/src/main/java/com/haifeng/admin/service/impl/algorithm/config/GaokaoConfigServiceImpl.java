@@ -6,6 +6,7 @@ import com.haifeng.admin.vo.algorithm.config.GaokaoConfigDetailVO;
 import com.haifeng.common.entity.algorithm.GaokaoConfig;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.GaokaoConfigMapper;
+import com.haifeng.common.service.algorithm.config.GaokaoConfigCache;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class GaokaoConfigServiceImpl implements GaokaoConfigService {
 
     private final GaokaoConfigMapper gaokaoConfigMapper;
+    private final GaokaoConfigCache gaokaoConfigCache;
 
     @Override
     public GaokaoConfigDetailVO getCurrent() {
@@ -76,6 +78,8 @@ public class GaokaoConfigServiceImpl implements GaokaoConfigService {
                 throw new OptimisticLockingFailureException("配置已被其他管理员修改，请刷新后重试");
             }
         }
+        // 配置被安全系数计算缓存，改完必须立刻失效，否则最坏要等 TTL 才生效
+        gaokaoConfigCache.evict();
         log.info("修改高考算法全局配置");
     }
 

@@ -4,8 +4,8 @@ import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.GaokaoConfig;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.entity.algorithm.ProvinceConfig;
-import com.haifeng.common.mapper.algorithm.GaokaoConfigMapper;
 import com.haifeng.common.service.algorithm.ProvinceReformService;
+import com.haifeng.common.service.algorithm.config.GaokaoConfigCache;
 import com.haifeng.common.service.algorithm.safety.BatchLineResolver;
 import com.haifeng.common.service.algorithm.safety.dto.BaseScoreResult;
 import lombok.RequiredArgsConstructor;
@@ -55,7 +55,7 @@ public class ScoreBasedCalculator {
     private static final int LINE_LOOKBACK_YEARS = 5;
 
     private final ProvinceReformService provinceReformService;
-    private final GaokaoConfigMapper gaokaoConfigMapper;
+    private final GaokaoConfigCache gaokaoConfigCache;
     private final BatchLineResolver batchLineResolver;
 
     /**
@@ -73,6 +73,27 @@ public class ScoreBasedCalculator {
                                      BigDecimal density,
                                      ProvinceConfig provinceConfig,
                                      String batch) {
+        // 保持原有早退语义：无历史 / 无档案时不应该去读全局配置
+        if (historyGroups == null || historyGroups.isEmpty()) {
+            return BaseScoreResult.insufficient("无历史录取数据");
+        }
+        if (gaokao == null || gaokao.getGaokaoYear() == null) {
+            return BaseScoreResult.insufficient("用户档案缺少高考年份");
+        }
+        return calculate(gaokao, historyGroups, density, provinceConfig, batch, gaokaoConfigCache.get());
+    }
+
+    /**
+     * 计算基础分（批量计算用：全局配置由调用方一次性预取，避免逐条专业查库）。
+     *
+     * @param config 预取的高考算法全局配置；null 视为配置缺失
+     */
+    public BaseScoreResult calculate(MemberGaokao gaokao,
+                                     List<AdmissionGroup> historyGroups,
+                                     BigDecimal density,
+                                     ProvinceConfig provinceConfig,
+                                     String batch,
+                                     GaokaoConfig config) {
         if (historyGroups == null || historyGroups.isEmpty()) {
             return BaseScoreResult.insufficient("无历史录取数据");
         }
@@ -80,7 +101,6 @@ public class ScoreBasedCalculator {
             return BaseScoreResult.insufficient("用户档案缺少高考年份");
         }
 
-        GaokaoConfig config = gaokaoConfigMapper.selectSingleton();
         if (config == null || config.getYearWeights() == null || config.getYearWeights().isEmpty()) {
             log.error("gaokao_config 表无数据或 year_weights 为空，无法计算");
             return BaseScoreResult.insufficient("算法全局配置缺失");

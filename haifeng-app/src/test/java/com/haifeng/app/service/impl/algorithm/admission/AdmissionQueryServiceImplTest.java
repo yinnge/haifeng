@@ -1,35 +1,70 @@
 package com.haifeng.app.service.impl.algorithm.admission;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
+import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.entity.university.University;
+import com.haifeng.common.enums.AdmissionGroupSort;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
+import com.haifeng.common.mapper.algorithm.query.AdmissionGroupCriteria;
 import com.haifeng.common.mapper.university.UniversityMapper;
 import com.haifeng.common.service.algorithm.matcher.ConstraintMatcherService;
 import com.haifeng.common.service.algorithm.matcher.SubjectMatcher;
 import com.haifeng.common.service.algorithm.safety.SafetyLevelService;
 import com.haifeng.common.service.algorithm.safety.dto.SafetyCalcResult;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class AdmissionQueryServiceImplTest {
+
+    /** 批次字典解析结果：测试里固定只命中「本科批」 */
+    private static final String BATCH_ALIASES = "{本科批}";
+    private static final String FINGERPRINT = "fp";
+
+    /**
+     * 纯单元测试没有 MyBatis 上下文，LambdaQueryWrapper 解析列名依赖的 TableInfo 静态缓存为空，
+     * 这里手工初始化，避免 "can not find lambda cache for this entity" 让用例整片红。
+     */
+    @BeforeAll
+    static void initTableInfoCache() {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, AdmissionGroup.class);
+        TableInfoHelper.initTableInfo(assistant, AdmissionMajorScore.class);
+        TableInfoHelper.initTableInfo(assistant, University.class);
+    }
 
     @Mock private GuestArchiveResolver archiveResolver;
     @Mock private AdmissionGroupMapper groupMapper;
@@ -38,32 +73,47 @@ class AdmissionQueryServiceImplTest {
     @Mock private com.haifeng.common.mapper.user.MemberFavoriteMapper memberFavoriteMapper;
     @Mock private SafetyLevelService safetyService;
     @Mock private ConstraintMatcherService constraintMatcher;
+    @Mock private BatchAliasResolver batchAliasResolver;
+    @Mock private GroupSafetyCache groupSafetyCache;
+    @Mock private SafetyComputeLock safetyComputeLock;
+    @Mock private AdmissionMajorSearchPager majorSearchPager;
 
+    /** 用单线程执行器：走串行分支，避免单测里出现异步时序问题 */
+    private SafetyComputeExecutor computeExecutor;
     private AdmissionQueryServiceImpl service;
     private AdmissionGroupQueryDTO dto;
 
     @BeforeEach
     void setUp() {
+        computeExecutor = new SafetyComputeExecutor(1, 1);
         service = new AdmissionQueryServiceImpl(archiveResolver, groupMapper, majorMapper,
                 universityMapper, memberFavoriteMapper, new SubjectMatcher(), safetyService,
-                constraintMatcher, new ObjectMapper());
+                constraintMatcher, batchAliasResolver, groupSafetyCache, computeExecutor,
+                safetyComputeLock, new AdmissionHistory(new ObjectMapper()), majorSearchPager);
         dto = new AdmissionGroupQueryDTO();
         dto.setBatch("本科批");
         dto.setSubjectFilter(true);
         dto.setPage(1);
         dto.setSize(10);
-        when(archiveResolver.resolve(dto)).thenReturn(MemberGaokao.builder().gaokaoProvince("山西")
+        lenient().when(archiveResolver.resolve(any())).thenReturn(MemberGaokao.builder().gaokaoProvince("山西")
                 .gaokaoYear((short) 2026).score(534).subjectType("物理")
                 .secondSubjectType("化学").thirdSubjectType("生物").build());
+        lenient().when(batchAliasResolver.resolve("山西", "本科批")).thenReturn(List.of("本科批"));
+        lenient().when(groupSafetyCache.fingerprint(any(), any(), any())).thenReturn(FINGERPRINT);
+        lenient().when(safetyComputeLock.tryAcquire(any())).thenReturn("token");
+    }
+
+    @AfterEach
+    void tearDown() {
+        computeExecutor.shutdown();
     }
 
     @Test
     void returnsCurrentAndHistoricalCatalogRowsInTheSamePage() {
-        when(groupMapper.selectPageByCondition("山西", "本科批", (short) 2022, (short) 2026, true,
-                "{物理,化学,生物,理科}", null, null, null, null, "%本科批%", 10, 0))
+        dto.setSort(AdmissionGroupSort.ADMISSION_COUNT_DESC);
+        when(groupMapper.selectPageByCondition(criteria(dto.getSort()), 10, 0L))
                 .thenReturn(List.of(group(1, 2026), group(2, 2025), group(3, 2024)));
-        when(groupMapper.countByCondition("山西", "本科批", (short) 2022, (short) 2026, true,
-                "{物理,化学,生物,理科}", null, null, null, null, "%本科批%")).thenReturn(3L);
+        when(groupMapper.countByCondition(criteria(dto.getSort()))).thenReturn(3L);
 
         IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
 
@@ -76,15 +126,30 @@ class AdmissionQueryServiceImplTest {
     }
 
     @Test
+    void skipsCountOnLaterPages() {
+        dto.setPage(2);
+        dto.setSort(AdmissionGroupSort.ADMISSION_COUNT_ASC);
+        when(groupMapper.selectPageByCondition(criteria(dto.getSort()), 10, 10L))
+                .thenReturn(List.of(group(1, 2026)));
+
+        IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
+
+        // -1 = 本次未统计，前端沿用首页 total
+        assertThat(result.getTotal()).isEqualTo(-1);
+        assertThat(result.getRecords()).hasSize(1);
+    }
+
+    @Test
     void searchesTheSameFiveYearsBeforeApplyingSafetyFilter() {
         dto.setMinSafetyLevel(new BigDecimal("0.40"));
-        when(groupMapper.selectAllByCondition("山西", "本科批", (short) 2022, (short) 2026, true,
-                "{物理,化学,生物,理科}", null, null, null, null, "%本科批%"))
-                .thenReturn(List.of(group(2, 2025), group(3, 2024)));
+        when(groupMapper.selectCandidatesByCondition(criteria(dto.getSort())))
+                .thenReturn(List.of(candidate(2, 2025), candidate(3, 2024)));
+        when(groupSafetyCache.getAll(FINGERPRINT, List.of(2, 3))).thenReturn(new HashMap<>());
         when(majorMapper.selectList(any())).thenReturn(List.of(
                 AdmissionMajorScore.builder().groupId(2).build(), AdmissionMajorScore.builder().groupId(3).build()));
         when(safetyService.calculateMajorSafety(any(), any(), any(), any(), any(), any()))
                 .thenReturn(SafetyCalcResult.builder().safetyLevel(new BigDecimal("0.50")).build());
+        when(groupMapper.selectList(any())).thenReturn(List.of(group(2, 2025), group(3, 2024)));
 
         IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
 
@@ -94,17 +159,82 @@ class AdmissionQueryServiceImplTest {
     }
 
     @Test
+    void prunesByUpperBoundAndCachesLowerBound() {
+        dto.setMinSafetyLevel(new BigDecimal("0.70"));
+        dto.setMaxSafetyLevel(new BigDecimal("0.85"));
+        when(groupMapper.selectCandidatesByCondition(criteria(dto.getSort())))
+                .thenReturn(List.of(candidate(1, 2026)));
+        when(groupSafetyCache.getAll(FINGERPRINT, List.of(1))).thenReturn(new HashMap<>());
+        when(majorMapper.selectList(any())).thenReturn(List.of(
+                AdmissionMajorScore.builder().groupId(1).build(),
+                AdmissionMajorScore.builder().groupId(1).build()));
+        // 两个专业都算到 0.90：第一个就已越过上界 0.85 → 第二个不用算
+        when(safetyService.calculateMajorSafety(any(), any(), any(), any(), any(), any()))
+                .thenReturn(SafetyCalcResult.builder().safetyLevel(new BigDecimal("0.90")).build());
+
+        IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
+
+        assertThat(result.getTotal()).isZero();
+        assertThat(result.getRecords()).isEmpty();
+        // 剪枝：整组只算了一个专业
+        verify(safetyService, times(1)).calculateMajorSafety(any(), any(), any(), any(), any(), any());
+        // 剪枝结果只能作为"下界"入缓存
+        ArgumentCaptor<Map<Integer, GroupSafetyCache.CachedSafety>> captor = cacheCaptor();
+        verify(groupSafetyCache).putAll(eq(FINGERPRINT), captor.capture());
+        assertThat(captor.getValue().get(1).exact()).isFalse();
+        assertThat(captor.getValue().get(1).result().getSafetyLevel()).isEqualByComparingTo("0.90");
+    }
+
+    @Test
+    void excludesByCachedLowerBoundWithoutRecompute() {
+        dto.setMinSafetyLevel(new BigDecimal("0.70"));
+        dto.setMaxSafetyLevel(new BigDecimal("0.85"));
+        when(groupMapper.selectCandidatesByCondition(criteria(dto.getSort())))
+                .thenReturn(List.of(candidate(1, 2026)));
+        // 缓存里是下界 0.90 ≥ 上界 0.85 → 必然不匹配，不需要重算
+        when(groupSafetyCache.getAll(FINGERPRINT, List.of(1))).thenReturn(Map.of(
+                1, GroupSafetyCache.CachedSafety.lowerBound(
+                        SafetyCalcResult.builder().safetyLevel(new BigDecimal("0.90")).build())));
+
+        IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
+
+        assertThat(result.getTotal()).isZero();
+        verify(safetyService, never()).calculateMajorSafety(any(), any(), any(), any(), any(), any());
+        verify(majorMapper, never()).selectList(any());
+        verify(groupSafetyCache, never()).putAll(any(), any());
+    }
+
+    @Test
+    void usesExactCachedValueWithoutRecompute() {
+        dto.setMinSafetyLevel(new BigDecimal("0.70"));
+        dto.setMaxSafetyLevel(new BigDecimal("0.85"));
+        when(groupMapper.selectCandidatesByCondition(criteria(dto.getSort())))
+                .thenReturn(List.of(candidate(1, 2026)));
+        when(groupSafetyCache.getAll(FINGERPRINT, List.of(1))).thenReturn(Map.of(
+                1, GroupSafetyCache.CachedSafety.exact(
+                        SafetyCalcResult.builder().safetyLevel(new BigDecimal("0.80"))
+                                .levelShort("保").build())));
+        when(groupMapper.selectList(any())).thenReturn(List.of(group(1, 2026)));
+
+        IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
+
+        assertThat(result.getTotal()).isEqualTo(1);
+        assertThat(result.getRecords()).extracting(AdmissionGroupPageVO::getLevelShort).containsExactly("保");
+        verify(safetyService, never()).calculateMajorSafety(any(), any(), any(), any(), any(), any());
+        verify(majorMapper, never()).selectList(any());
+    }
+
+    @Test
     void fillsUniversityImageUrlForCurrentPage() {
         AdmissionGroup group = AdmissionGroup.builder().id(1).year((short) 2026).province("山西")
-                .universityId(100L).subjects(List.of("理科")).requirementType("不限").build();
-        when(groupMapper.selectPageByCondition("山西", "本科批", (short) 2022, (short) 2026, true,
-                "{物理,化学,生物,理科}", null, null, null, null, "%本科批%", 10, 0))
+                .universityId(100L).subjects(List.of("理科")).requirementType("不限").admissionCount(0).build();
+        dto.setSort(AdmissionGroupSort.ADMISSION_COUNT_DESC);
+        when(groupMapper.selectPageByCondition(criteria(dto.getSort()), 10, 0L))
                 .thenReturn(List.of(group));
-        when(groupMapper.countByCondition("山西", "本科批", (short) 2022, (short) 2026, true,
-                "{物理,化学,生物,理科}", null, null, null, null, "%本科批%")).thenReturn(1L);
+        when(groupMapper.countByCondition(criteria(dto.getSort()))).thenReturn(1L);
         when(universityMapper.selectList(any())).thenReturn(List.of(
                 University.builder().id(100L).imageUrl("https://cdn.example/logo.png")
-                        .provinceName("北京").category("综合").nature("公办")
+                        .provinceName("北京").category("综合").nature("公办").educationLevel("本科")
                         .recommendationRate(new BigDecimal("15.50"))
                         .hasDoctorate(true).hasMaster(true).department("教育部")
                         .tags(List.of("985", "211")).famousUnion(List.of("C9", "华东五校"))
@@ -118,6 +248,8 @@ class AdmissionQueryServiceImplTest {
         assertThat(vo.getProvinceName()).isEqualTo("北京");
         assertThat(vo.getCategory()).isEqualTo("综合");
         assertThat(vo.getNature()).isEqualTo("公办");
+        assertThat(vo.getEducationLevel()).isEqualTo("本科");
+        assertThat(vo.getAdmissionCount()).isZero();
         assertThat(vo.getRecommendationRate()).isEqualByComparingTo(new BigDecimal("15.50"));
         assertThat(vo.getHasDoctorate()).isTrue();
         assertThat(vo.getHasMaster()).isTrue();
@@ -126,8 +258,194 @@ class AdmissionQueryServiceImplTest {
         assertThat(vo.getFamousUnion()).containsExactly("C9", "华东五校");
     }
 
+    @Test
+    void sortsDefaultAcrossPagesAndKeepsZeroBeforeMissing() {
+        List<Integer> ids = IntStream.rangeClosed(1, 12).boxed().toList();
+        when(groupMapper.selectCandidatesByCondition(criteria(null)))
+                .thenReturn(ids.stream().map(id -> candidate(id, 2026)).toList());
+        Map<Integer, GroupSafetyCache.CachedSafety> cached = new HashMap<>();
+        ids.forEach(id -> cached.put(id, exact("0.50")));
+        cached.put(9, exact(null));
+        cached.put(10, exact("0"));
+        cached.put(11, exact("0.80"));
+        when(groupSafetyCache.getAll(FINGERPRINT, ids)).thenReturn(cached);
+        when(groupMapper.selectList(any())).thenReturn(ids.stream().map(id -> group(id, 2026)).toList());
+
+        IPage<AdmissionGroupPageVO> first = service.pageGroups(dto);
+        dto.setPage(2);
+        IPage<AdmissionGroupPageVO> second = service.pageGroups(dto);
+
+        assertThat(first.getTotal()).isEqualTo(12);
+        assertThat(first.getRecords()).extracting(AdmissionGroupPageVO::getId)
+                .containsExactly(11, 1, 2, 3, 4, 5, 6, 7, 8, 12);
+        assertThat(second.getRecords()).extracting(AdmissionGroupPageVO::getId).containsExactly(10, 9);
+        assertThat(second.getTotal()).isEqualTo(-1);
+        verify(groupMapper, never()).selectPageByCondition(any(), eq(10), anyLong());
+        verify(groupMapper, never()).countByCondition(any());
+        verify(safetyComputeLock, never()).tryAcquire(any());
+    }
+
+    @Test
+    void coldQueryComputesGroupMaxAndSortsAcrossCalculationChunks() {
+        int last = 1501;
+        List<Integer> ids = IntStream.rangeClosed(1, last).boxed().toList();
+        when(groupMapper.selectCandidatesByCondition(criteria(null)))
+                .thenReturn(ids.stream().map(id -> candidate(id, 2026)).toList());
+        when(groupSafetyCache.getAll(FINGERPRINT, ids)).thenReturn(Map.of());
+        when(majorMapper.selectList(any())).thenReturn(List.of(), List.of(), List.of(), List.of(
+                AdmissionMajorScore.builder().groupId(last).build(),
+                AdmissionMajorScore.builder().groupId(last).build()));
+        when(safetyService.calculateMajorSafety(any(), any(), any(), any(), any(), any()))
+                .thenReturn(safety("0.40"), safety("0.80"));
+        when(groupMapper.selectList(any())).thenReturn(ids.stream().map(id -> group(id, 2026)).toList());
+
+        IPage<AdmissionGroupPageVO> first = service.pageGroups(dto);
+
+        assertThat(first.getTotal()).isEqualTo(last);
+        assertThat(first.getRecords()).extracting(AdmissionGroupPageVO::getId)
+                .containsExactly(last, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+        assertThat(first.getRecords().get(0).getSafetyLevel()).isEqualByComparingTo("0.80");
+        verify(majorMapper, times(4)).selectList(any());
+    }
+
+    @Test
+    void recomputesLowerBoundBeforeAscendingSafetySort() {
+        dto.setSort(AdmissionGroupSort.SAFETY_ASC);
+        when(groupMapper.selectCandidatesByCondition(criteria(dto.getSort())))
+                .thenReturn(List.of(candidate(1, 2026), candidate(2, 2026), candidate(3, 2026)));
+        when(groupSafetyCache.getAll(FINGERPRINT, List.of(1, 2, 3))).thenReturn(Map.of(
+                1, GroupSafetyCache.CachedSafety.lowerBound(safety("0.20")),
+                2, exact("0.50"), 3, exact(null)));
+        when(majorMapper.selectList(any())).thenReturn(List.of(AdmissionMajorScore.builder().groupId(1).build()));
+        when(safetyService.calculateMajorSafety(any(), any(), any(), any(), any(), any())).thenReturn(safety("0.70"));
+        when(groupMapper.selectList(any())).thenReturn(List.of(group(1, 2026), group(2, 2026), group(3, 2026)));
+
+        IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
+
+        assertThat(result.getRecords()).extracting(AdmissionGroupPageVO::getId).containsExactly(2, 1, 3);
+        assertThat(result.getTotal()).isEqualTo(3);
+    }
+
+    @Test
+    void respectsDatabaseSortAfterApplyingSafetyRange() {
+        dto.setSort(AdmissionGroupSort.RECOMMENDATION_RATE_DESC);
+        dto.setMinSafetyLevel(new BigDecimal("0.40"));
+        when(groupMapper.selectCandidatesByCondition(criteria(dto.getSort())))
+                .thenReturn(List.of(candidate(2, 2026), candidate(1, 2026), candidate(3, 2026)));
+        when(groupSafetyCache.getAll(FINGERPRINT, List.of(2, 1, 3))).thenReturn(Map.of(
+                2, exact("0.20"), 1, exact("0.50"), 3, exact("0.70")));
+        when(groupMapper.selectList(any())).thenReturn(List.of(group(3, 2026), group(1, 2026)));
+
+        IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
+
+        assertThat(result.getRecords()).extracting(AdmissionGroupPageVO::getId).containsExactly(1, 3);
+        assertThat(result.getTotal()).isEqualTo(2);
+    }
+
+    @Test
+    void sortsAllMatchingMajorsBeforePaginating() {
+        AdmissionMajorQueryDTO majorDto = new AdmissionMajorQueryDTO();
+        majorDto.setGroupId(1);
+        majorDto.setPage(1);
+        majorDto.setSize(10);
+        when(groupMapper.selectById(1)).thenReturn(group(1, 2026));
+        when(majorMapper.selectList(any())).thenReturn(IntStream.rangeClosed(1, 12)
+                .mapToObj(id -> AdmissionMajorScore.builder().id(id).groupId(1)
+                        .majorCode(Integer.toString(100 - id)).build()).toList());
+        when(safetyService.calculateMajorSafety(any(), any(), any(), any(), any(), any())).thenAnswer(call -> {
+            AdmissionMajorScore major = call.getArgument(1);
+            return switch (major.getId()) {
+                case 9 -> safety(null);
+                case 10 -> safety("0");
+                case 12 -> safety("0.90");
+                default -> safety("0.40");
+            };
+        });
+
+        IPage<AdmissionMajorPageVO> first = service.pageMajors(majorDto);
+        majorDto.setPage(2);
+        IPage<AdmissionMajorPageVO> second = service.pageMajors(majorDto);
+
+        assertThat(first.getTotal()).isEqualTo(12);
+        assertThat(first.getRecords()).extracting(AdmissionMajorPageVO::getId)
+                .containsExactly(12, 11, 8, 7, 6, 5, 4, 3, 2, 1);
+        assertThat(second.getRecords()).extracting(AdmissionMajorPageVO::getId).containsExactly(10, 9);
+        assertThat(second.getTotal()).isEqualTo(12);
+    }
+
+    private static AdmissionGroupCriteria criteria(AdmissionGroupSort sort) {
+        return AdmissionGroupCriteria.builder().province("山西").batchAliases(BATCH_ALIASES)
+                .startYear((short) 2022).endYear((short) 2026).subjectFilter(true)
+                .userSubjects("{物理,化学,生物,理科}").sort(sort).build();
+    }
+
+    private static GroupSafetyCache.CachedSafety exact(String level) {
+        return GroupSafetyCache.CachedSafety.exact(safety(level));
+    }
+
+    private static SafetyCalcResult safety(String level) {
+        return level == null ? SafetyCalcResult.insufficient("缺失")
+                : SafetyCalcResult.builder().safetyLevel(new BigDecimal(level)).build();
+    }
+
+    @Test
+    void selectsGroupsByCatalogButStillCalculatesFromAllTheirMajors() {
+        dto.setCatalogMajorIds(List.of(42L, 43L));
+        AdmissionGroup full = group(1, 2026);
+        full.setAdmissionCount(80);
+        when(groupMapper.selectCandidatesByCondition(any())).thenAnswer(call -> {
+            AdmissionGroupCriteria criteria = call.getArgument(0);
+            assertThat(criteria.getCatalogMajorIds()).containsExactly(42L, 43L);
+            return List.of(candidate(1, 2026));
+        });
+        when(groupSafetyCache.getAll(FINGERPRINT, List.of(1))).thenReturn(Map.of());
+        when(majorMapper.selectList(any())).thenReturn(List.of(
+                AdmissionMajorScore.builder().id(101).groupId(1).build(),
+                AdmissionMajorScore.builder().id(102).groupId(1).build()));
+        when(safetyService.calculateMajorSafety(any(), any(), any(), any(), any(), any()))
+                .thenReturn(safety("0.40"), safety("0.80"));
+        when(groupMapper.selectList(any())).thenReturn(List.of(full));
+
+        IPage<AdmissionGroupPageVO> result = service.pageGroups(dto);
+
+        assertThat(result.getTotal()).isEqualTo(1);
+        assertThat(result.getRecords()).singleElement().satisfies(record -> {
+            assertThat(record.getAdmissionCount()).isEqualTo(80);
+            assertThat(record.getSafetyLevel()).isEqualByComparingTo("0.80");
+        });
+    }
+
+    @Test
+    void majorSearchReceivesTheSameCatalogAndAdmissionCriteria() {
+        dto.setCatalogMajorIds(List.of(42L, 43L));
+        dto.setUniversityName("大学");
+        dto.setMaxSafetyLevel(new BigDecimal("0.8"));
+        dto.setSort(AdmissionGroupSort.SAFETY_ASC);
+        ArgumentCaptor<AdmissionGroupCriteria> criteria = ArgumentCaptor.forClass(AdmissionGroupCriteria.class);
+
+        service.searchMajors(dto);
+
+        verify(majorSearchPager).page(criteria.capture(), any(),
+                eq(new AdmissionSafetyRange(null, new BigDecimal("0.8"))), eq(1), eq(10));
+        assertThat(criteria.getValue().getCatalogMajorIds()).containsExactly(42L, 43L);
+        assertThat(criteria.getValue().getUniversityName()).isEqualTo("大学");
+        assertThat(criteria.getValue().getProvince()).isEqualTo("山西");
+        assertThat(criteria.getValue().getBatchAliases()).isEqualTo(BATCH_ALIASES);
+        assertThat(criteria.getValue().getSort()).isEqualTo(AdmissionGroupSort.SAFETY_ASC);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ArgumentCaptor<Map<Integer, GroupSafetyCache.CachedSafety>> cacheCaptor() {
+        return ArgumentCaptor.forClass(Map.class);
+    }
+
     private static AdmissionGroup group(int id, int year) {
         return AdmissionGroup.builder().id(id).year((short) year).province("山西")
                 .subjects(List.of("理科")).requirementType("不限").build();
+    }
+
+    /** 安全系数筛选阶段的候选行：只带筛选需要的列 */
+    private static AdmissionGroup candidate(int id, int year) {
+        return AdmissionGroup.builder().id(id).year((short) year).batch("本科批").build();
     }
 }

@@ -37,4 +37,14 @@ public interface MajorMapper extends BaseMapper<Major> {
             "GROUP BY major_category " +
             "ORDER BY COUNT(*) DESC")
     List<Map<String, Object>> countByCategory();
+
+    /** 按专业类型精确筛选，统计已上架且类别非空白的专业。 */
+    @Select("""
+            SELECT major_category AS "majorCategory", COUNT(*) AS "count"
+            FROM t_major
+            WHERE status = 1 AND major_type = #{majorType} AND major_category ~ '[^[:space:]]'
+            GROUP BY major_category
+            ORDER BY COUNT(*) DESC, major_category
+            """)
+    List<Map<String, Object>> countByCategoryAndType(@Param("majorType") String majorType);
 }

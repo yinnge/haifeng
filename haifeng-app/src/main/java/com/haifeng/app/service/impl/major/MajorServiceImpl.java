@@ -4,14 +4,16 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.haifeng.app.dto.major.MajorListQueryDTO;
+import com.haifeng.app.dto.major.MajorOptionQueryDTO;
 import com.haifeng.app.dto.major.MajorRankingQueryDTO;
 import com.haifeng.app.service.major.MajorService;
+import com.haifeng.app.vo.major.CompetitionBriefVO;
 import com.haifeng.app.vo.major.MajorBriefVO;
 import com.haifeng.app.vo.major.MajorCategoryStatVO;
 import com.haifeng.app.vo.major.MajorDetailVO;
 import com.haifeng.app.vo.major.MajorListVO;
+import com.haifeng.app.vo.major.MajorOptionVO;
 import com.haifeng.app.vo.major.PostgradMajorDirectionBriefVO;
-import com.haifeng.app.vo.major.CompetitionBriefVO;
 import com.haifeng.common.dto.common.BasePageQueryDTO;
 import com.haifeng.common.entity.major.Major;
 import com.haifeng.common.entity.major.MajorDetail;
@@ -27,6 +29,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -35,6 +38,7 @@ import java.util.stream.Collectors;
 public class MajorServiceImpl implements MajorService {
 
     private static final short STATUS_PUBLISHED = 1;
+    private static final Set<String> CATALOG_TYPES = Set.of("本科", "职业本科");
 
     /** sortBy 参数 → 数据库列名映射 */
     private static final Map<String, String> SORT_COLUMN_MAP = Map.of(
@@ -195,14 +199,51 @@ public class MajorServiceImpl implements MajorService {
     }
 
     @Override
-    public List<MajorCategoryStatVO> categoryStats() {
-        List<Map<String, Object>> rows = majorMapper.countByCategory();
+    public List<MajorCategoryStatVO> categoryStats(String majorType) {
+        List<Map<String, Object>> rows;
+        if (majorType == null) {
+            rows = majorMapper.countByCategory();
+        } else {
+            requireCatalogType(majorType);
+            rows = majorMapper.countByCategoryAndType(majorType);
+        }
         return rows.stream()
                 .map(row -> MajorCategoryStatVO.builder()
                         .majorCategory(String.valueOf(row.get("majorCategory")))
                         .count(((Number) row.get("count")).intValue())
                         .build())
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<MajorOptionVO> listOptions(MajorOptionQueryDTO dto) {
+        requireCatalogType(dto.getMajorType());
+        String category = dto.getMajorCategory();
+        String keyword = dto.getKeyword() == null ? "" : dto.getKeyword().strip();
+        boolean hasCategory = category != null && !category.isBlank();
+        if (!hasCategory && keyword.isEmpty()) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "专业类别和名称关键词至少提供一个");
+        }
+
+        LambdaQueryWrapper<Major> wrapper = new LambdaQueryWrapper<Major>()
+                .select(Major::getId, Major::getMajorName, Major::getMajorCategory)
+                .eq(Major::getStatus, STATUS_PUBLISHED)
+                .eq(Major::getMajorType, dto.getMajorType())
+                // 类别精确匹配，保留分类统计原样返回的值。
+                .eq(hasCategory, Major::getMajorCategory, category)
+                // 按字面子串匹配，避免将 % 和 _ 当成通配符。
+                .apply(!keyword.isEmpty(), "strpos(major_name, {0}) > 0", keyword)
+                .orderByAsc(Major::getMajorName)
+                .orderByAsc(Major::getId);
+        return majorMapper.selectList(wrapper).stream()
+                .map(major -> new MajorOptionVO(major.getId(), major.getMajorName(), major.getMajorCategory()))
+                .toList();
+    }
+
+    private static void requireCatalogType(String majorType) {
+        if (majorType == null || !CATALOG_TYPES.contains(majorType)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "专业类型仅支持本科或职业本科");
+        }
     }
 
     @Override

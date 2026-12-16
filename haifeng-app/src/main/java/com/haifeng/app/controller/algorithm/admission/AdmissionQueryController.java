@@ -7,17 +7,24 @@ import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionMajorSearchPageVO;
 import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 import com.haifeng.common.annotation.RequireLogin;
 import com.haifeng.common.response.R;
+import com.haifeng.common.response.ResultCode;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.InvalidPropertyException;
+import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
-import java.util.List;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 @Validated
 @RestController
@@ -28,11 +35,21 @@ public class AdmissionQueryController {
     private final AdmissionQueryService admissionQueryService;
 
     /**
-     * 分页查询专业组（免登录，支持游客模拟填报）
+     * 分页查询专业组（免登录，支持游客模拟填报）。
+     * <p>
+     * 不带安全系数区间时，仅第一页返回精确 {@code total}，后续页为 {@code -1}；
+     * 带安全系数区间时，每页返回精确总数。
      */
     @GetMapping("/group/page")
     public R<IPage<AdmissionGroupPageVO>> pageGroups(@Valid AdmissionGroupQueryDTO dto) {
         return R.ok(admissionQueryService.pageGroups(dto));
+    }
+
+    /** 索引超出 Spring 自动扩容范围时会直接抛出绑定异常。 */
+    @ExceptionHandler(InvalidPropertyException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public R<Void> handleInvalidQueryProperty() {
+        return R.fail(ResultCode.BAD_REQUEST.getCode(), "查询参数索引无效");
     }
 
     /**
@@ -41,6 +58,12 @@ public class AdmissionQueryController {
     @GetMapping("/major/page")
     public R<IPage<AdmissionMajorPageVO>> pageMajors(@Valid AdmissionMajorQueryDTO dto) {
         return R.ok(admissionQueryService.pageMajors(dto));
+    }
+
+    /** 专业优先：沿用专业组筛选条件，跨组按实际招生明细分页（免登录）。 */
+    @GetMapping("/major/search/page")
+    public R<IPage<AdmissionMajorSearchPageVO>> searchMajors(@Valid AdmissionGroupQueryDTO dto) {
+        return R.ok(admissionQueryService.searchMajors(dto));
     }
 
     /**

@@ -7,6 +7,7 @@ import com.haifeng.app.vo.university.ChannelOptionVO;
 import com.haifeng.app.vo.university.UniversityBriefVO;
 import com.haifeng.app.vo.university.UniversityChannelListVO;
 import com.haifeng.app.vo.university.UniversityDetailVO;
+import com.haifeng.app.vo.university.UniversityFilterOptionsVO;
 import com.haifeng.app.vo.university.UniversityListVO;
 import com.haifeng.app.vo.university.UniversityStatsVO;
 
@@ -20,6 +21,9 @@ public interface UniversityService {
      * 排序仅 sort_order DESC
      */
     IPage<UniversityListVO> page(UniversityQueryDTO dto);
+
+    /** 动态查询所有已发布院校的筛选选项，按原值去重并排序。 */
+    UniversityFilterOptionsVO filterOptions();
 
     /**
      * 院校统计概览（985/211/双一流/本科数量）：仅 status=1，不受列表筛选影响，免登录

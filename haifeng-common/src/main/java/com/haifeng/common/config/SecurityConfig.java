@@ -8,6 +8,7 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -145,6 +146,10 @@ public class SecurityConfig {
                         // 放行以免对已提交响应再次鉴权失败
                         .dispatcherTypeMatchers(DispatcherType.FORWARD, DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
                         .requestMatchers(WHITE_LIST).permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/app/university/filter-options",
+                                "/api/v1/app/major/options",
+                                "/api/v1/app/admission/major/search/page").permitAll()
                         .anyRequest().authenticated()
                 )
                 // 异常处理

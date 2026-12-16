@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.haifeng.common.config.JsonbTypeHandler;
 import com.haifeng.common.config.StringListTypeHandler;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
+import com.haifeng.common.mapper.algorithm.query.AdmissionGroupCriteria;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -114,86 +115,144 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     @Select("SELECT * FROM fn_recalc_all_groups()")
     Integer recalcAllGroups();
 
-    // 分页、计数和安全系数筛选共用目录条件；选科规则与 SubjectMatcher 一致。
-    String APP_GROUP_WHERE = "WHERE province = #{province} " +
-            "AND (batch = #{batch} OR batch LIKE #{batchPattern} OR #{batch} LIKE '%' || batch || '%') " +
-            "AND year BETWEEN #{startYear} AND #{endYear} " +
-            "AND is_deleted = FALSE " +
-            "<if test='universityName != null and universityName != \"\"'>" +
-            "AND university_name LIKE '%' || #{universityName} || '%' " +
-            "</if>" +
-            "<if test='cityName != null and cityName != \"\"'>" +
-            "AND city_name LIKE '%' || #{cityName} || '%' " +
-            "</if>" +
-            "<if test='groupName != null and groupName != \"\"'>" +
-            "AND group_name LIKE '%' || #{groupName} || '%' " +
-            "</if>" +
-            "<if test='enrollmentCode != null and enrollmentCode != \"\"'>" +
-            "AND enrollment_code LIKE '%' || #{enrollmentCode} || '%' " +
-            "</if>" +
-            "<if test='subjectFilter'>" +
-            "AND CASE " +
-            "  WHEN subjects IS NULL OR subjects = '{}' THEN TRUE " +
-            "  WHEN subjects IN (ARRAY['文科'], ARRAY['理科']) THEN #{userSubjects}::text[] @&gt; subjects " +
-            "  WHEN requirement_type = '不限' THEN TRUE " +
-            "  WHEN requirement_type IN ('2选1', '3选1') THEN subjects &amp;&amp; #{userSubjects}::text[] " +
-            "  WHEN requirement_type IN ('必选1', '必选2', '必选3') THEN #{userSubjects}::text[] @&gt; subjects " +
-            "  ELSE FALSE END " +
-            "</if>";
+    /**
+     * 某省出现过的全部批次值（去重）。
+     * <p>
+     * 批次匹配语义原来是 SQL 里的「等值 OR 双向 LIKE」，无法走索引。改为在 Java 侧
+     * 用这份字典解析出等值候选集，SQL 只需 {@code batch = ANY(...)} 即可命中索引。
+     * 批次值只在导入招生计划时变化，调用方应带短 TTL 缓存。
+     */
+    @Select("SELECT DISTINCT batch FROM t_admission_group " +
+            "WHERE province = #{province} AND is_deleted = FALSE AND batch IS NOT NULL")
+    List<String> selectDistinctBatchesByProvince(@Param("province") String province);
 
-    String APP_GROUP_ORDER = "ORDER BY year DESC, min_rank ASC NULLS LAST, id ASC ";
+    String APP_GROUP_FROM = " FROM t_admission_group g ";
+    String APP_UNIVERSITY_JOIN = " LEFT JOIN t_universities u ON u.id = g.university_id AND u.status = 1 ";
+    String APP_GROUP_JOIN_IF_NEEDED = """
+            <if test='criteria.universityFilter or (criteria.sort != null and criteria.sort.recommendationRate)'>
+                """ + APP_UNIVERSITY_JOIN + "</if>";
 
-    @Select("<script>SELECT * FROM t_admission_group " + APP_GROUP_WHERE + APP_GROUP_ORDER +
-            "LIMIT #{size} OFFSET #{offset}</script>")
+    String APP_GROUP_FILTER_JOIN = "<if test='criteria.universityFilter'>" + APP_UNIVERSITY_JOIN + "</if>";
+
+    // 只解析一次所选有效目录。无目录 ID 的明细只能用精确名称匹配，且重名检查包含下架目录。
+    String APP_CATALOG_MAJOR_CTE = """
+            <if test='criteria.catalogMajorFilter'>
+              WITH selected_catalog_major AS (
+                SELECT catalog.id,
+                       CASE WHEN NOT EXISTS (
+                         SELECT 1 FROM t_major other
+                         WHERE other.major_name = catalog.major_name AND other.id != catalog.id
+                       ) THEN catalog.major_name END AS unique_name
+                FROM t_major catalog
+                WHERE catalog.status = 1
+                  AND catalog.id IN
+                  <foreach collection='criteria.catalogMajorIds' item='catalogId' open='(' separator=',' close=')'>
+                    #{catalogId}
+                  </foreach>
+              )
+            </if>
+            """;
+
+    // 明细表别名 m；已关联目录的明细不按名称或招生专业代码回退。
+    String APP_CATALOG_MAJOR_MATCH = """
+            AND (m.major_id IN (SELECT id FROM selected_catalog_major)
+              OR (m.major_id IS NULL AND m.major_name IN (SELECT unique_name FROM selected_catalog_major)))
+            """;
+
+    // 分页、计数和安全系数候选集共用目录条件。g.province 是招生省份，不是院校所在地。
+    // 批次在 Java 侧解析成等值候选集，SQL 保持 batch = ANY(...) 以利用索引。
+    String APP_GROUP_BASE_WHERE = """
+            WHERE g.province = #{criteria.province}
+              AND g.batch = ANY(#{criteria.batchAliases}::text[])
+              AND g.year BETWEEN #{criteria.startYear} AND #{criteria.endYear}
+              AND g.is_deleted = FALSE
+            <if test='criteria.universityName != null and criteria.universityName != ""'>
+              AND g.university_name LIKE '%' || #{criteria.universityName} || '%'
+            </if>
+            <if test='!criteria.locationFilter and criteria.cityName != null and criteria.cityName != ""'>
+              AND g.city_name LIKE '%' || #{criteria.cityName} || '%'
+            </if>
+            <if test='criteria.groupName != null and criteria.groupName != ""'>
+              AND g.group_name LIKE '%' || #{criteria.groupName} || '%'
+            </if>
+            <if test='criteria.enrollmentCode != null and criteria.enrollmentCode != ""'>
+              AND g.enrollment_code LIKE '%' || #{criteria.enrollmentCode} || '%'
+            </if>
+            <if test='criteria.subjectFilter'>
+              AND CASE
+                WHEN g.subjects IS NULL OR g.subjects = '{}' THEN TRUE
+                WHEN g.subjects IN (ARRAY['文科'], ARRAY['理科']) THEN #{criteria.userSubjects}::text[] @&gt; g.subjects
+                WHEN g.requirement_type = '不限' THEN TRUE
+                WHEN g.requirement_type IN ('2选1', '3选1') THEN g.subjects &amp;&amp; #{criteria.userSubjects}::text[]
+                WHEN g.requirement_type IN ('必选1', '必选2', '必选3') THEN #{criteria.userSubjects}::text[] @&gt; g.subjects
+                ELSE FALSE END
+            </if>
+            <if test='criteria.locationFilter'>
+              AND <foreach collection='criteria.locations' item='location' open='(' separator=' OR ' close=')'>
+                (u.province_name = #{location.provinceName}
+                 <if test='location.cities != null and !location.cities.isEmpty()'>
+                   AND u.city_name = ANY(#{location.cities,typeHandler=com.haifeng.common.config.StringListTypeHandler})
+                 </if>)
+              </foreach>
+            </if>
+            <if test='criteria.tags != null and !criteria.tags.isEmpty()'>
+              AND u.tags &amp;&amp; #{criteria.tags,typeHandler=com.haifeng.common.config.StringListTypeHandler}
+            </if>
+            <if test='criteria.famousUnion != null and !criteria.famousUnion.isEmpty()'>
+              AND u.famous_union &amp;&amp; #{criteria.famousUnion,typeHandler=com.haifeng.common.config.StringListTypeHandler}
+            </if>
+            <if test='criteria.nature != null and !criteria.nature.isEmpty()'>
+              AND u.nature = ANY(#{criteria.nature,typeHandler=com.haifeng.common.config.StringListTypeHandler})
+            </if>
+            <if test='criteria.educationLevel != null and !criteria.educationLevel.isEmpty()'>
+              AND u.education_level = ANY(#{criteria.educationLevel,typeHandler=com.haifeng.common.config.StringListTypeHandler})
+            </if>
+            <if test='criteria.category != null and !criteria.category.isEmpty()'>
+              AND u.category = ANY(#{criteria.category,typeHandler=com.haifeng.common.config.StringListTypeHandler})
+            </if>
+            <if test='criteria.department != null and !criteria.department.isEmpty()'>
+              AND u.department = ANY(#{criteria.department,typeHandler=com.haifeng.common.config.StringListTypeHandler})
+            </if>
+            """;
+
+    String APP_GROUP_WHERE = APP_GROUP_BASE_WHERE + """
+            <if test='criteria.catalogMajorFilter'>
+              AND EXISTS (
+                SELECT 1 FROM t_admission_major_score m
+                WHERE m.group_id = g.id AND m.is_deleted = FALSE
+                """ + APP_CATALOG_MAJOR_MATCH + """
+              )
+            </if>
+            """;
+
+    // 固定 SQL 分支，外部 sort 值不拼入 SQL；动态安全系数由服务层排序。
+    String APP_GROUP_ORDER = """
+            ORDER BY
+              <choose>
+                <when test='criteria.sort == null'>g.admission_count DESC NULLS LAST,</when>
+                <when test='criteria.sort.name() == "ADMISSION_COUNT_ASC"'>g.admission_count ASC NULLS LAST,</when>
+                <when test='criteria.sort.name() == "ADMISSION_COUNT_DESC"'>g.admission_count DESC NULLS LAST,</when>
+                <when test='criteria.sort.name() == "RECOMMENDATION_RATE_ASC"'>u.recommendation_rate ASC NULLS LAST,</when>
+                <when test='criteria.sort.name() == "RECOMMENDATION_RATE_DESC"'>u.recommendation_rate DESC NULLS LAST,</when>
+              </choose>
+              g.year DESC, g.min_rank ASC NULLS LAST, g.id ASC
+            """;
+
+    @Select("<script>" + APP_CATALOG_MAJOR_CTE + "SELECT g.*" + APP_GROUP_FROM + APP_GROUP_JOIN_IF_NEEDED
+            + APP_GROUP_WHERE + APP_GROUP_ORDER + "LIMIT #{size} OFFSET #{offset}</script>")
     @Results({
             @Result(column = "subjects", property = "subjects", typeHandler = StringListTypeHandler.class),
             @Result(column = "history", property = "history", typeHandler = JsonbTypeHandler.class)
     })
-    List<AdmissionGroup> selectPageByCondition(
-            @Param("province") String province,
-            @Param("batch") String batch,
-            @Param("startYear") short startYear,
-            @Param("endYear") short endYear,
-            @Param("subjectFilter") boolean subjectFilter,
-            @Param("userSubjects") String userSubjects,
-            @Param("universityName") String universityName,
-            @Param("cityName") String cityName,
-            @Param("groupName") String groupName,
-            @Param("enrollmentCode") String enrollmentCode,
-            @Param("batchPattern") String batchPattern,
-            @Param("size") int size,
-            @Param("offset") int offset);
+    List<AdmissionGroup> selectPageByCondition(@Param("criteria") AdmissionGroupCriteria criteria,
+                                               @Param("size") int size, @Param("offset") long offset);
 
-    /** 查询全部匹配的专业组，供安全系数筛选使用。 */
-    @Select("<script>SELECT * FROM t_admission_group " + APP_GROUP_WHERE + APP_GROUP_ORDER + "</script>")
-    @Results({
-            @Result(column = "subjects", property = "subjects", typeHandler = StringListTypeHandler.class),
-            @Result(column = "history", property = "history", typeHandler = JsonbTypeHandler.class)
-    })
-    List<AdmissionGroup> selectAllByCondition(
-            @Param("province") String province,
-            @Param("batch") String batch,
-            @Param("startYear") short startYear,
-            @Param("endYear") short endYear,
-            @Param("subjectFilter") boolean subjectFilter,
-            @Param("userSubjects") String userSubjects,
-            @Param("universityName") String universityName,
-            @Param("cityName") String cityName,
-            @Param("groupName") String groupName,
-            @Param("enrollmentCode") String enrollmentCode,
-            @Param("batchPattern") String batchPattern);
+    /** 只取计算所需轻量列。服务层利用稳定排序保留此处的同值顺序，再切页回查完整行。 */
+    @Select("<script>" + APP_CATALOG_MAJOR_CTE + "SELECT g.id, g.year, g.batch" + APP_GROUP_FROM
+            + APP_GROUP_JOIN_IF_NEEDED + APP_GROUP_WHERE + APP_GROUP_ORDER + "</script>")
+    List<AdmissionGroup> selectCandidatesByCondition(@Param("criteria") AdmissionGroupCriteria criteria);
 
-    @Select("<script>SELECT COUNT(*) FROM t_admission_group " + APP_GROUP_WHERE + "</script>")
-    long countByCondition(
-            @Param("province") String province,
-            @Param("batch") String batch,
-            @Param("startYear") short startYear,
-            @Param("endYear") short endYear,
-            @Param("subjectFilter") boolean subjectFilter,
-            @Param("userSubjects") String userSubjects,
-            @Param("universityName") String universityName,
-            @Param("cityName") String cityName,
-            @Param("groupName") String groupName,
-            @Param("enrollmentCode") String enrollmentCode,
-            @Param("batchPattern") String batchPattern);
+    @Select("<script>" + APP_CATALOG_MAJOR_CTE + "SELECT COUNT(*)" + APP_GROUP_FROM + APP_GROUP_FILTER_JOIN
+            + APP_GROUP_WHERE + "</script>")
+    long countByCondition(@Param("criteria") AdmissionGroupCriteria criteria);
 }

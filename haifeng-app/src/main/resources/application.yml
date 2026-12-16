@@ -14,6 +14,13 @@ server:
 haifeng:
   admission:
     unified-year: ${ADMISSION_UNIFIED_YEAR:2026}
+  # 安全系数"档位筛选"冷计算的并行度。0 = 全自动（线程数 = CPU 核数，上限 8；
+  # 同时只允许 1 个请求并行计算），升配机器后重启即生效，无需改这里。
+  # 需要手工压一下/放开时可以设固定值：
+  #   SAFETY_COMPUTE_THREADS=4  SAFETY_COMPUTE_MAX_CONCURRENT=2
+  safety-compute:
+    threads: ${SAFETY_COMPUTE_THREADS:0}
+    max-concurrent: ${SAFETY_COMPUTE_MAX_CONCURRENT:0}
 
 deepseek:
   base-url: https://api.deepseek.com

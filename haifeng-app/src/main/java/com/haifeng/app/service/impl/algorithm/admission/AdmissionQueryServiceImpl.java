@@ -2,27 +2,26 @@ package com.haifeng.app.service.impl.algorithm.admission;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haifeng.app.converter.SubjectsArrayConverter;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
-import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
-import com.haifeng.app.vo.algorithm.admission.YearScoreVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionMajorSearchPageVO;
+import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
-import com.haifeng.common.entity.algorithm.MajorHistoryItem;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.entity.university.University;
 import com.haifeng.common.entity.user.MemberFavorite;
+import com.haifeng.common.enums.AdmissionGroupSort;
 import com.haifeng.common.enums.FavoriteTargetType;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
+import com.haifeng.common.mapper.algorithm.query.AdmissionGroupCriteria;
 import com.haifeng.common.mapper.university.UniversityMapper;
 import com.haifeng.common.mapper.user.MemberFavoriteMapper;
 import com.haifeng.common.response.ResultCode;
@@ -56,10 +55,12 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     private final SubjectMatcher subjectMatcher;
     private final SafetyLevelService safetyLevelService;
     private final ConstraintMatcherService constraintMatcherService;
-    private final ObjectMapper objectMapper;
-
-    private static final TypeReference<List<Map<String, Object>>> HISTORY_TYPE_REF =
-            new TypeReference<List<Map<String, Object>>>() {};
+    private final BatchAliasResolver batchAliasResolver;
+    private final GroupSafetyCache groupSafetyCache;
+    private final SafetyComputeExecutor safetyComputeExecutor;
+    private final SafetyComputeLock safetyComputeLock;
+    private final AdmissionHistory admissionHistory;
+    private final AdmissionMajorSearchPager majorSearchPager;
 
     /** 批量加载专业明细时每组 IN 查询的 id 上限 */
     private static final int MAJOR_LOAD_BATCH_SIZE = 500;
@@ -67,137 +68,55 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
 
     @Override
     public IPage<AdmissionGroupPageVO> pageGroups(AdmissionGroupQueryDTO dto) {
-        // 已登录优先服务端档案；游客用请求携带的本地档案组装临时档案（不落库）
-        MemberGaokao gaokao = guestArchiveResolver.resolve(dto);
-        if (gaokao == null) {
-            throw new BusinessException(ResultCode.GAOKAO_ARCHIVE_NOT_FOUND);
-        }
-
-        // 安全系数范围校验（左闭右开 [min, max)）
-        BigDecimal minSafetyLevel = dto.getMinSafetyLevel();
-        BigDecimal maxSafetyLevel = dto.getMaxSafetyLevel();
-        if (minSafetyLevel != null && maxSafetyLevel != null
-                && minSafetyLevel.compareTo(maxSafetyLevel) > 0) {
-            throw new BusinessException(ResultCode.BAD_REQUEST);
-        }
-        boolean hasSafetyFilter = minSafetyLevel != null || maxSafetyLevel != null;
-
-        String province = gaokao.getGaokaoProvince();
-        String batch = dto.getBatch();
-        String batchPattern = "%" + batch.replace("%", "\\%").replace("_", "\\_") + "%";
-        boolean subjectFilter = Boolean.TRUE.equals(dto.getSubjectFilter());
-
-        String userSubjects = SubjectsArrayConverter.toPgArrayLiteral(
-                subjectMatcher.resolveComparableSubjects(gaokao));
-        // 开启筛选但未提供科目时，不应把有选科要求的组当作符合。
-        if (userSubjects == null) {
-            userSubjects = "{}";
-        }
-
+        MemberGaokao gaokao = resolveArchive(dto);
+        AdmissionSafetyRange range = new AdmissionSafetyRange(dto.getMinSafetyLevel(), dto.getMaxSafetyLevel());
+        AdmissionGroupCriteria criteria = buildCriteria(dto, gaokao);
+        boolean hasSafetyFilter = range.specified();
         int page = dto.getPage();
         int size = dto.getSize();
-        int offset = (page - 1) * size;
-        Short targetYear = gaokao.getGaokaoYear();
-
-        String universityName = dto.getUniversityName();
-        String cityName = dto.getCityName();
-        String groupName = dto.getGroupName();
-        String enrollmentCode = dto.getEnrollmentCode();
+        long offset = (page - 1L) * size;
+        AdmissionGroupSort sort = criteria.getSort();
+        boolean sortBySafety = sort == null || sort.isSafety();
 
         List<AdmissionGroup> groups;
-        long total = 0;
-        short firstCatalogYear = (short) (targetYear - ADMISSION_YEAR_LOOKBACK);
-
-        if (hasSafetyFilter) {
-            // 安全系数筛选使用同一目录范围，先计算再分页。
-            groups = admissionGroupMapper.selectAllByCondition(
-                    province, batch, firstCatalogYear, targetYear, subjectFilter, userSubjects,
-                    universityName, cityName, groupName, enrollmentCode, batchPattern);
-        } else {
-            groups = admissionGroupMapper.selectPageByCondition(
-                    province, batch, firstCatalogYear, targetYear, subjectFilter, userSubjects,
-                    universityName, cityName, groupName, enrollmentCode, batchPattern, size, offset);
-            total = admissionGroupMapper.countByCondition(
-                    province, batch, firstCatalogYear, targetYear, subjectFilter, userSubjects,
-                    universityName, cityName, groupName, enrollmentCode, batchPattern);
-        }
-        if (groups.isEmpty()) {
-            return new Page<AdmissionGroupPageVO>(page, size).setTotal(total);
-        }
-
-        List<String> userConstraints = constraintMatcherService.matchConstraints(gaokao);
-        // 批量预取计算上下文（密度/省配置/权重配置/severityMap，每次请求一次）
-        SafetyBatchContext ctx = safetyLevelService.buildBatchContext(gaokao, userConstraints);
-
-        Map<Integer, SafetyCalcResult> precomputedMaxSafety = null;
-        Map<Integer, List<AdmissionMajorScore>> majorsByGroupId;
-
-        if (hasSafetyFilter) {
-            // 一次性加载全部组的专业明细（按 500 个 id 分批）
-            List<Integer> allGroupIds = groups.stream()
-                    .map(AdmissionGroup::getId)
-                    .collect(Collectors.toList());
-            majorsByGroupId = loadMajorsByGroupIds(allGroupIds);
-
-            // 逐组计算组内最大安全系数，保留 safetyLevel ∈ [min, max) 的组（保持 SQL 排序顺序）
-            List<AdmissionGroup> filtered = new ArrayList<>();
-            Map<Integer, SafetyCalcResult> maxSafetyByGroupId = new HashMap<>();
-            for (AdmissionGroup group : groups) {
-                List<AdmissionMajorScore> majors =
-                        majorsByGroupId.getOrDefault(group.getId(), Collections.emptyList());
-                SafetyCalcResult maxSafety = calculateGroupMaxSafety(
-                        group, gaokao, userConstraints, majors, historyStartYear(group), ctx);
-                BigDecimal level = maxSafety.getSafetyLevel();
-                // 数据不足（无安全系数）：没有系数就不可能落在任何区间内，直接排除
-                if (level == null) {
-                    continue;
-                }
-                if (minSafetyLevel != null && level.compareTo(minSafetyLevel) < 0) {
-                    continue;
-                }
-                if (maxSafetyLevel != null && level.compareTo(maxSafetyLevel) >= 0) {
-                    continue;
-                }
-                filtered.add(group);
-                maxSafetyByGroupId.put(group.getId(), maxSafety);
+        Map<Integer, SafetyCalcResult> precomputedMaxSafety;
+        // -1 = 翻页未返回总数；带安全系数区间时每一页都返回精确总数。
+        long total = -1;
+        if (hasSafetyFilter || sortBySafety) {
+            List<AdmissionGroup> candidates = admissionGroupMapper.selectCandidatesByCondition(criteria);
+            if (candidates.isEmpty() || (!hasSafetyFilter && offset >= candidates.size())) {
+                return new Page<AdmissionGroupPageVO>(page, size).setTotal(hasSafetyFilter || page == 1 ? 0 : -1);
             }
-
-            total = filtered.size();
-            int fromIndex = Math.min(offset, filtered.size());
-            int toIndex = Math.min(fromIndex + size, filtered.size());
-            groups = new ArrayList<>(filtered.subList(fromIndex, toIndex));
-            precomputedMaxSafety = maxSafetyByGroupId;
-        } else {
-            // 普通用户与 Pro 及以上均展示全部专业组明细（移除原先前 10 条限制）
-            List<Integer> nonMaskedGroupIds = new ArrayList<>();
-            for (AdmissionGroup group : groups) {
-                nonMaskedGroupIds.add(group.getId());
+            List<String> userConstraints = constraintMatcherService.matchConstraints(gaokao);
+            SafetyBatchContext ctx = safetyLevelService.buildBatchContext(gaokao, userConstraints);
+            Comparator<BigDecimal> safetyOrder = sortBySafety ? AdmissionSafetyRange.order(sort == AdmissionGroupSort.SAFETY_ASC) : null;
+            SafetyFilterResult filterResult = pageBySafety(candidates, gaokao, userConstraints, ctx,
+                    range, safetyOrder, offset, size);
+            if (hasSafetyFilter || page == 1) {
+                total = filterResult.total();
             }
-            majorsByGroupId = nonMaskedGroupIds.isEmpty()
-                    ? Collections.emptyMap()
-                    : loadMajorsByGroupIds(nonMaskedGroupIds);
+            groups = filterResult.pageGroups();
+            precomputedMaxSafety = filterResult.safetyByGroupId();
+        } else {
+            groups = admissionGroupMapper.selectPageByCondition(criteria, size, offset);
+            if (page == 1) {
+                total = admissionGroupMapper.countByCondition(criteria);
+            }
+            if (groups.isEmpty()) {
+                return new Page<AdmissionGroupPageVO>(page, size).setTotal(total);
+            }
+            List<String> userConstraints = constraintMatcherService.matchConstraints(gaokao);
+            SafetyBatchContext ctx = safetyLevelService.buildBatchContext(gaokao, userConstraints);
+            List<Integer> pageMajorGroupIds = groups.stream().map(AdmissionGroup::getId).toList();
+            Map<Integer, List<AdmissionMajorScore>> majorsByGroupId = loadMajorsByGroupIds(pageMajorGroupIds);
+            precomputedMaxSafety = computePageGroupSafety(groups, gaokao, userConstraints, ctx, majorsByGroupId);
         }
 
-        // 分页/筛选完成后才按 universityId 批量取院校属性，避免安全系数筛选分支对全量候选组做无用查询
+        // 仅对当页补齐展示用的院校属性。
         Map<Long, University> universities = loadUniversities(groups);
-
-        List<AdmissionGroupPageVO> voList = new ArrayList<>();
-        for (int i = 0; i < groups.size(); i++) {
-            AdmissionGroup group = groups.get(i);
-            boolean shouldMask = false;
-
-            if (shouldMask) {
-                voList.add(AdmissionGroupPageVO.builder()
-                        .id(group.getId())
-                        .masked(true)
-                        .build());
-            } else {
-                List<AdmissionMajorScore> majors =
-                        majorsByGroupId.getOrDefault(group.getId(), Collections.emptyList());
-                voList.add(buildGroupVO(group, gaokao, userConstraints, majors, ctx,
-                        precomputedMaxSafety, universities));
-            }
-        }
+        List<AdmissionGroupPageVO> voList = groups.stream()
+                .map(group -> buildGroupVO(group, gaokao, precomputedMaxSafety.get(group.getId()), universities))
+                .toList();
 
         Page<AdmissionGroupPageVO> result = new Page<>(page, size);
         result.setRecords(voList);
@@ -205,8 +124,234 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         return result;
     }
 
+    @Override
+    public IPage<AdmissionMajorSearchPageVO> searchMajors(AdmissionGroupQueryDTO dto) {
+        MemberGaokao gaokao = resolveArchive(dto);
+        AdmissionSafetyRange range = new AdmissionSafetyRange(dto.getMinSafetyLevel(), dto.getMaxSafetyLevel());
+        return majorSearchPager.page(buildCriteria(dto, gaokao), gaokao, range, dto.getPage(), dto.getSize());
+    }
+
+    private MemberGaokao resolveArchive(GuestArchiveQueryDTO dto) {
+        // 已登录优先服务端档案；游客用请求组装临时档案（不落库）。
+        MemberGaokao gaokao = guestArchiveResolver.resolve(dto);
+        if (gaokao == null) {
+            throw new BusinessException(ResultCode.GAOKAO_ARCHIVE_NOT_FOUND);
+        }
+        return gaokao;
+    }
+
+    private AdmissionGroupCriteria buildCriteria(AdmissionGroupQueryDTO dto, MemberGaokao gaokao) {
+        String province = gaokao.getGaokaoProvince();
+        String batchAliases = SubjectsArrayConverter.toPgArrayLiteral(batchAliasResolver.resolve(province, dto.getBatch()));
+        String userSubjects = SubjectsArrayConverter.toPgArrayLiteral(subjectMatcher.resolveComparableSubjects(gaokao));
+        short targetYear = gaokao.getGaokaoYear();
+        List<AdmissionGroupQueryDTO.Location> locations = dto.getLocations();
+        return AdmissionGroupCriteria.builder()
+                .province(province).batchAliases(batchAliases)
+                .startYear((short) (targetYear - ADMISSION_YEAR_LOOKBACK)).endYear(targetYear)
+                .subjectFilter(Boolean.TRUE.equals(dto.getSubjectFilter()))
+                .userSubjects(userSubjects == null ? "{}" : userSubjects)
+                .universityName(dto.getUniversityName()).cityName(dto.getCityName())
+                .groupName(dto.getGroupName()).enrollmentCode(dto.getEnrollmentCode())
+                .sort(dto.getSort())
+                .locations(locations == null ? null : locations.stream()
+                        .map(location -> new AdmissionGroupCriteria.Location(location.getProvinceName(), location.getCities()))
+                        .toList())
+                .tags(dto.getTags()).famousUnion(dto.getFamousUnion()).nature(dto.getNature())
+                .educationLevel(dto.getEducationLevel()).category(dto.getCategory()).department(dto.getDepartment())
+                .catalogMajorIds(dto.getCatalogMajorIds())
+                .build();
+    }
+
+    /**
+     * 对全部候选按安全系数过滤或排序，再回查当页的完整行。
+     * 缓存下界只能用于排除；排序和展示只使用精确值。
+     */
+    private SafetyFilterResult pageBySafety(List<AdmissionGroup> candidates,
+                                            MemberGaokao gaokao,
+                                            List<String> userConstraints,
+                                            SafetyBatchContext ctx,
+                                            AdmissionSafetyRange range,
+                                            Comparator<BigDecimal> safetyOrder,
+                                            long offset,
+                                            int size) {
+        String fingerprint = groupSafetyCache.fingerprint(gaokao, userConstraints, ctx);
+        List<Integer> candidateIds = candidates.stream().map(AdmissionGroup::getId).toList();
+        Map<Integer, GroupSafetyCache.CachedSafety> initialCache = groupSafetyCache.getAll(fingerprint, candidateIds);
+        boolean needsCompute = candidateIds.stream().anyMatch(id -> needsExactSafety(initialCache.get(id), range.max()));
+        // 热查询不获取计算锁；只有需要实际计算时才做单飞控制。
+        String lockToken = needsCompute ? safetyComputeLock.tryAcquire(fingerprint) : null;
+        Map<Integer, SafetyCalcResult> safetyByGroupId = new HashMap<>(candidates.size());
+        try {
+            Map<Integer, GroupSafetyCache.CachedSafety> cached = initialCache;
+            if (needsCompute && lockToken == null) {
+                safetyComputeLock.awaitReadyOrTimeout(fingerprint, 0);
+                cached = groupSafetyCache.getAll(fingerprint, candidateIds);
+            }
+            List<Integer> pending = new ArrayList<>();
+            for (int i = 0; i < candidateIds.size(); i++) {
+                Integer groupId = candidateIds.get(i);
+                GroupSafetyCache.CachedSafety entry = cached.get(groupId);
+                if (needsExactSafety(entry, range.max())) {
+                    pending.add(i);
+                } else if (entry.exact() && range.includes(entry.result().getSafetyLevel())) {
+                    safetyByGroupId.put(groupId, entry.result());
+                }
+            }
+            if (!pending.isEmpty()) {
+                computePendingSafety(candidates, candidateIds, pending, fingerprint, gaokao,
+                        userConstraints, ctx, range, safetyByGroupId);
+            }
+            if (lockToken != null) {
+                safetyComputeLock.markReady(fingerprint);
+            }
+        } finally {
+            if (lockToken != null) {
+                safetyComputeLock.release(fingerprint, lockToken);
+            }
+        }
+
+        List<Integer> matchedIds = new ArrayList<>(safetyByGroupId.size());
+        for (Integer groupId : candidateIds) {
+            if (safetyByGroupId.containsKey(groupId)) {
+                matchedIds.add(groupId);
+            }
+        }
+
+        if (safetyOrder != null) {
+            // 稳定排序：同系数时保留 SQL 顺序（默认先比较录取人数）。
+            matchedIds.sort(Comparator.comparing(id -> safetyByGroupId.get(id).getSafetyLevel(), safetyOrder));
+        }
+        int fromIndex = (int) Math.min(offset, matchedIds.size());
+        int toIndex = fromIndex + Math.min(size, matchedIds.size() - fromIndex);
+        List<Integer> pageIds = matchedIds.subList(fromIndex, toIndex);
+        List<AdmissionGroup> pageGroups = loadGroupsInOrder(pageIds);
+
+        Map<Integer, SafetyCalcResult> pageSafety = new HashMap<>(pageIds.size());
+        for (Integer groupId : pageIds) {
+            pageSafety.put(groupId, safetyByGroupId.get(groupId));
+        }
+        return new SafetyFilterResult(matchedIds.size(), pageGroups, pageSafety);
+    }
+
+    private boolean needsExactSafety(GroupSafetyCache.CachedSafety cached, BigDecimal upperBound) {
+        if (cached == null) {
+            return true;
+        }
+        if (cached.exact()) {
+            return false;
+        }
+        BigDecimal lowerBound = cached.result().getSafetyLevel();
+        // 下界已达到区间上界时，只用于排除，不用于排序或展示。
+        return lowerBound == null || upperBound == null || lowerBound.compareTo(upperBound) < 0;
+    }
+
+    /** 组级系数计算的分块大小：限制单次加载的专业明细峰值内存（2 核 4G 小机器友好） */
+    private static final int SAFETY_COMPUTE_CHUNK = 1500;
+
+    /**
+     * 计算"待定"候选的组级安全系数：只加载这些组的专业明细，分块并行计算，结果回写缓存。
+     * <p>被上界剪枝的组只得到下界（exact=false），没有到达剪枝条件的组是精确值（exact=true）。
+     */
+    private void computePendingSafety(List<AdmissionGroup> candidates,
+                                      List<Integer> candidateIds,
+                                      List<Integer> pending,
+                                      String fingerprint,
+                                      MemberGaokao gaokao,
+                                      List<String> userConstraints,
+                                      SafetyBatchContext ctx,
+                                      AdmissionSafetyRange range,
+                                      Map<Integer, SafetyCalcResult> safetyByGroupId) {
+        int pendingCount = pending.size();
+        Map<Integer, GroupSafetyCache.CachedSafety> toCache = new HashMap<>(pendingCount);
+
+        // 分块：每块只加载一批专业明细，避免一次性把几万条明细（含 history jsonb）全顶在堆上
+        for (int from = 0; from < pendingCount; from += SAFETY_COMPUTE_CHUNK) {
+            int to = Math.min(from + SAFETY_COMPUTE_CHUNK, pendingCount);
+            List<Integer> chunkIndices = pending.subList(from, to);
+            List<Integer> chunkIds = chunkIndices.stream()
+                    .map(candidateIds::get)
+                    .collect(Collectors.toList());
+            Map<Integer, List<AdmissionMajorScore>> majorsByGroupId = loadMajorsByGroupIds(chunkIds);
+
+            List<GroupSafetyCalculation> calculations =
+                    safetyComputeExecutor.mapOrdered(chunkIndices.size(), k -> {
+                        int index = chunkIndices.get(k);
+                        AdmissionGroup candidate = candidates.get(index);
+                        List<AdmissionMajorScore> majors =
+                                majorsByGroupId.getOrDefault(candidate.getId(), Collections.emptyList());
+                        return calculateGroupMaxSafetyBounded(candidate, gaokao, userConstraints, majors,
+                                ctx, range.max());
+                    });
+
+            for (int k = 0; k < chunkIndices.size(); k++) {
+                int index = chunkIndices.get(k);
+                Integer groupId = candidateIds.get(index);
+                GroupSafetyCalculation calculation = calculations.get(k);
+                // 非精确 = 命中上界剪枝 = 整组必然不在区间内
+                if (calculation.exact()
+                        && range.includes(calculation.result().getSafetyLevel())) {
+                    safetyByGroupId.put(groupId, calculation.result());
+                }
+                toCache.put(groupId, calculation.exact()
+                        ? GroupSafetyCache.CachedSafety.exact(calculation.result())
+                        : GroupSafetyCache.CachedSafety.lowerBound(calculation.result()));
+            }
+            // 本块明细已用完，尽早释放引用（剩余的块再各自加载）
+            majorsByGroupId.clear();
+        }
+        groupSafetyCache.putAll(fingerprint, toCache);
+    }
+
+    /**
+     * 使用数据库排序且无安全系数区间时，只计算当页精确系数并写入缓存。
+     */
+    private Map<Integer, SafetyCalcResult> computePageGroupSafety(List<AdmissionGroup> groups,
+                                                                  MemberGaokao gaokao,
+                                                                  List<String> userConstraints,
+                                                                  SafetyBatchContext ctx,
+                                                                  Map<Integer, List<AdmissionMajorScore>> majorsByGroupId) {
+        String fingerprint = groupSafetyCache.fingerprint(gaokao, userConstraints, ctx);
+        List<GroupSafetyCalculation> calculations = safetyComputeExecutor.mapOrdered(groups.size(), k -> {
+            AdmissionGroup group = groups.get(k);
+            List<AdmissionMajorScore> majors =
+                    majorsByGroupId.getOrDefault(group.getId(), Collections.emptyList());
+            return calculateGroupMaxSafetyBounded(group, gaokao, userConstraints, majors,
+                    ctx, null);
+        });
+
+        Map<Integer, SafetyCalcResult> safetyByGroupId = new HashMap<>(groups.size());
+        Map<Integer, GroupSafetyCache.CachedSafety> toCache = new HashMap<>(groups.size());
+        for (int k = 0; k < groups.size(); k++) {
+            Integer groupId = groups.get(k).getId();
+            GroupSafetyCalculation calculation = calculations.get(k);
+            safetyByGroupId.put(groupId, calculation.result());
+            toCache.put(groupId, GroupSafetyCache.CachedSafety.exact(calculation.result()));
+        }
+        groupSafetyCache.putAll(fingerprint, toCache);
+        return safetyByGroupId;
+    }
+
+    /**
+     * 筛选结果：命中总数（用于分页）+ 当页完整行 + 当页各组的精确组级系数。
+     */
+    private record SafetyFilterResult(long total,
+                                      List<AdmissionGroup> pageGroups,
+                                      Map<Integer, SafetyCalcResult> safetyByGroupId) {
+    }
+
+    /**
+     * 组级系数计算结果。{@code exact=false} 表示该值是"上界剪枝"得到的中途下界，
+     * 只能得出"该组不匹配"的结论，不能用于展示。
+     */
+    private record GroupSafetyCalculation(SafetyCalcResult result, boolean exact) {
+    }
+
     /**
      * 批量加载专业明细（按 500 个 groupId 分批 IN 查询）
+     * <p>
+     * 列表/筛选只用得到「所属组 + 专业代码 + 约束条件 + 历史 jsonb」，其余字段（名称、学费、简介…）
+     * 不参与计算，显式投影可显著减小传输与反序列化开销。
      */
     private Map<Integer, List<AdmissionMajorScore>> loadMajorsByGroupIds(List<Integer> groupIds) {
         if (groupIds == null || groupIds.isEmpty()) {
@@ -217,6 +362,13 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
             List<Integer> batch = groupIds.subList(i, Math.min(i + MAJOR_LOAD_BATCH_SIZE, groupIds.size()));
             List<AdmissionMajorScore> majors = admissionMajorScoreMapper.selectList(
                     new LambdaQueryWrapper<AdmissionMajorScore>()
+                            .select(
+                                    AdmissionMajorScore::getId,
+                                    AdmissionMajorScore::getGroupId,
+                                    AdmissionMajorScore::getMajorCode,
+                                    AdmissionMajorScore::getConstraints,
+                                    AdmissionMajorScore::getHistory
+                            )
                             .in(AdmissionMajorScore::getGroupId, batch)
                             .eq(AdmissionMajorScore::getIsDeleted, false)
             );
@@ -225,6 +377,30 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
             }
         }
         return result;
+    }
+
+    /**
+     * 按给定 id 顺序回查完整的专业组行（安全系数筛选分支：筛选阶段只用 id/year/batch，
+     * 分页确定后再取当页的完整字段）。逻辑删除由 MP 全局条件自动过滤。
+     */
+    private List<AdmissionGroup> loadGroupsInOrder(List<Integer> groupIds) {
+        if (groupIds == null || groupIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<AdmissionGroup> rows = admissionGroupMapper.selectList(
+                new LambdaQueryWrapper<AdmissionGroup>().in(AdmissionGroup::getId, groupIds));
+        Map<Integer, AdmissionGroup> byId = new HashMap<>(rows.size());
+        for (AdmissionGroup row : rows) {
+            byId.put(row.getId(), row);
+        }
+        List<AdmissionGroup> ordered = new ArrayList<>(groupIds.size());
+        for (Integer groupId : groupIds) {
+            AdmissionGroup row = byId.get(groupId);
+            if (row != null) {
+                ordered.add(row);
+            }
+        }
+        return ordered;
     }
 
     /**
@@ -256,6 +432,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                                 University::getProvinceName,
                                 University::getCategory,
                                 University::getNature,
+                                University::getEducationLevel,
                                 University::getRecommendationRate,
                                 University::getHasDoctorate,
                                 University::getHasMaster,
@@ -274,26 +451,37 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     }
 
     /**
-     * 计算专业组的最大安全系数（组级：使用各专业自身历史，与专业明细行口径一致，逐专业计算取最大值）
-     * <p>
-     * "数据不足"（无安全系数）的专业不参与取最大值：只要组内有一个专业能算，就用能算的；
-     * 整组都算不出来时才返回"数据不足"，不再退化成 0（0 会被展示成"禁"）。
+     * 计算组级最大安全系数，并支持「上界剪枝」。缺失的专业系数不参与取最大值；
+     * 全组缺失时保持缺失，不退化成 0（0 会被展示成"禁"）。
+     *
+     * <p>组级系数 = 组内各专业系数的最大值。档位筛选的区间是 {@code [min, max)}，因此：</p>
+     * <ul>
+     *   <li>一旦某个专业已 ≥ {@code max}，整组最大值必然 ≥ {@code max} ⇒ 该组一定不在区间内，
+     *       可以立刻停止计算（此时返回的是"下界"，{@code exact=false}）；</li>
+     *   <li>否则必须算完全部专业才能确定最大值（返回精确值，{@code exact=true}）。</li>
+     * </ul>
+     *
+     * <p>注意：本方法只做"上界剪枝"，不做"早接受"——因为组级最大值可能被后面更高的专业抬高，
+     * 提前接受会得到偏低的展示值。</p>
+     *
+     * @param upperBoundExclusive 筛选区间上界（不含）；{@code null} 表示不剪枝、始终返回精确值
      */
-    private SafetyCalcResult calculateGroupMaxSafety(AdmissionGroup group,
-                                                     MemberGaokao gaokao,
-                                                     List<String> userConstraints,
-                                                     List<AdmissionMajorScore> majors,
-                                                     Short minYear,
-                                                     SafetyBatchContext ctx) {
+    private GroupSafetyCalculation calculateGroupMaxSafetyBounded(AdmissionGroup group,
+                                                                  MemberGaokao gaokao,
+                                                                  List<String> userConstraints,
+                                                                  List<AdmissionMajorScore> majors,
+                                                                  SafetyBatchContext ctx,
+                                                                  BigDecimal upperBoundExclusive) {
         if (majors.isEmpty()) {
-            return SafetyCalcResult.insufficient("该专业组暂无专业明细数据");
+            return new GroupSafetyCalculation(
+                    SafetyCalcResult.insufficient("该专业组暂无专业明细数据"), true);
         }
 
         SafetyCalcResult best = null;
         String firstInsufficientReason = null;
 
         for (AdmissionMajorScore major : majors) {
-            List<AdmissionGroup> historyGroups = majorHistoryToAdmissionGroups(major, minYear);
+            List<AdmissionGroup> historyGroups = admissionHistory.forSafety(major, group.getYear());
             SafetyCalcResult result = safetyLevelService.calculateMajorSafety(
                     gaokao, major, group, historyGroups, userConstraints, ctx
             );
@@ -307,13 +495,17 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
             if (best == null || result.getSafetyLevel().compareTo(best.getSafetyLevel()) > 0) {
                 best = result;
             }
+            if (upperBoundExclusive != null && best.getSafetyLevel().compareTo(upperBoundExclusive) >= 0) {
+                // 整组最大值已越过上界，必然不匹配：剩下专业不用算，但此值只是下界
+                return new GroupSafetyCalculation(best, false);
+            }
         }
 
         if (best != null) {
-            return best;
+            return new GroupSafetyCalculation(best, true);
         }
-        return SafetyCalcResult.insufficient(firstInsufficientReason != null
-                ? firstInsufficientReason : "组内专业均缺少历史数据");
+        return new GroupSafetyCalculation(SafetyCalcResult.insufficient(firstInsufficientReason != null
+                ? firstInsufficientReason : "组内专业均缺少历史数据"), true);
     }
 
     @Override
@@ -401,7 +593,9 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         for (AdmissionGroup group : orderedGroups) {
             List<AdmissionMajorScore> majors =
                     majorsByGroupId.getOrDefault(group.getId(), Collections.emptyList());
-            voList.add(buildGroupVO(group, gaokao, userConstraints, majors, ctx, null, universities));
+            SafetyCalcResult maxSafety = calculateGroupMaxSafetyBounded(
+                    group, gaokao, userConstraints, majors, ctx, null).result();
+            voList.add(buildGroupVO(group, gaokao, maxSafety, universities));
         }
         return FavoriteGroupsVO.builder()
                 .groups(voList)
@@ -432,7 +626,6 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
             throw new BusinessException(ResultCode.ADMISSION_GROUP_NOT_FOUND);
         }
 
-        Page<AdmissionMajorScore> page = new Page<>(dto.getPage(), dto.getSize());
         LambdaQueryWrapper<AdmissionMajorScore> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(AdmissionMajorScore::getGroupId, dto.getGroupId())
                .eq(AdmissionMajorScore::getIsDeleted, false);
@@ -446,170 +639,42 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
             wrapper.like(AdmissionMajorScore::getMajorCode, majorCode);
         }
 
-        wrapper.orderByAsc(AdmissionMajorScore::getMajorCode);
-
-        IPage<AdmissionMajorScore> majorPage = admissionMajorScoreMapper.selectPage(page, wrapper);
-
-        if (majorPage.getRecords().isEmpty()) {
+        List<AdmissionMajorScore> majors = admissionMajorScoreMapper.selectList(wrapper);
+        long offset = (dto.getPage() - 1L) * dto.getSize();
+        if (offset >= majors.size()) {
+            // 保持原契约：无记录（含越界页）返回 total=0。
             return new Page<AdmissionMajorPageVO>(dto.getPage(), dto.getSize()).setTotal(0);
         }
 
-        Short minYear = (short) (group.getYear() - 4);
         List<String> userConstraints = constraintMatcherService.matchConstraints(gaokao);
-
-        List<AdmissionMajorPageVO> voList = majorPage.getRecords().stream()
-                .map(major -> buildMajorVO(major, gaokao, group, userConstraints, minYear))
-                .collect(Collectors.toList());
+        SafetyBatchContext ctx = safetyLevelService.buildBatchContext(gaokao, userConstraints);
+        Comparator<MajorSafety> order = Comparator
+                .comparing((MajorSafety entry) -> entry.safety().getSafetyLevel(), AdmissionSafetyRange.order(false))
+                .thenComparing(entry -> entry.major().getMajorCode(), Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(entry -> entry.major().getId());
+        List<AdmissionMajorPageVO> voList = majors.stream()
+                .map(major -> new MajorSafety(major, safetyLevelService.calculateMajorSafety(gaokao, major, group,
+                        admissionHistory.forSafety(major, group.getYear()), userConstraints, ctx)))
+                .sorted(order)
+                .skip(offset)
+                .limit(dto.getSize())
+                .map(entry -> admissionHistory.majorView(entry.major(), entry.safety(), group.getYear()))
+                .toList();
 
         Page<AdmissionMajorPageVO> result = new Page<>(dto.getPage(), dto.getSize());
         result.setRecords(voList);
-        result.setTotal(majorPage.getTotal());
+        result.setTotal(majors.size());
         return result;
     }
 
-    // ==================== history jsonb 提取方法 ====================
-
-    /**
-     * 从 major.history jsonb 提取指定年份范围的历史分数
-     */
-    private List<YearScoreVO> extractMajorHistory(AdmissionMajorScore major, Short minYear) {
-        List<Map<String, Object>> history = parseHistoryJson(major.getHistory());
-        return history.stream()
-                .filter(h -> intVal(h, "year") != null && intVal(h, "year") >= minYear)
-                .sorted((a, b) -> intVal(b, "year") - intVal(a, "year"))
-                .limit(5)
-                .map(this::mapToYearScoreVO)
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * 从 group.history jsonb 提取指定年份范围的历史分数
-     */
-    private List<YearScoreVO> extractGroupHistory(AdmissionGroup group, Short minYear) {
-        List<Map<String, Object>> history = parseHistoryJson(group.getHistory());
-        return history.stream()
-                .filter(h -> intVal(h, "year") != null && intVal(h, "year") >= minYear)
-                .sorted((a, b) -> intVal(b, "year") - intVal(a, "year"))
-                .limit(5)
-                .map(this::mapToYearScoreVO)
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * 将 history jsonb 转换为 MajorHistoryItem 列表（供安全系数计算使用）
-     */
-    private List<MajorHistoryItem> historyToMajorHistoryItems(AdmissionMajorScore major, Short minYear) {
-        List<Map<String, Object>> history = parseHistoryJson(major.getHistory());
-        return history.stream()
-                .filter(h -> intVal(h, "year") != null && intVal(h, "year") >= minYear)
-                .sorted((a, b) -> intVal(b, "year") - intVal(a, "year"))
-                .limit(5)
-                .map(h -> MajorHistoryItem.builder()
-                        .majorCode(major.getMajorCode())
-                        .year(shortVal(h, "year"))
-                        .minScore(intVal(h, "minScore"))
-                        .minRank(intVal(h, "minRank"))
-                        .avgScore(bdVal(h, "avgScore"))
-                        .avgRank(intVal(h, "avgRank"))
-                        .maxScore(intVal(h, "maxScore"))
-                        .maxRank(intVal(h, "maxRank"))
-                        .admissionCount(intVal(h, "admissionCount"))
-                        .build())
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * 将 major.history jsonb 转换为 AdmissionGroup 列表（供专业级安全系数计算使用）
-     * 用 major 自身的历史数据代替 group 聚合数据，精度更高
-     */
-    private List<AdmissionGroup> majorHistoryToAdmissionGroups(AdmissionMajorScore major, Short minYear) {
-        List<Map<String, Object>> history = parseHistoryJson(major.getHistory());
-        return history.stream()
-                .filter(h -> intVal(h, "year") != null && intVal(h, "year") >= minYear)
-                .sorted((a, b) -> intVal(b, "year") - intVal(a, "year"))
-                .limit(5)
-                .map(h -> {
-                    AdmissionGroup g = new AdmissionGroup();
-                    g.setYear(shortVal(h, "year"));
-                    g.setMinScore(intVal(h, "minScore"));
-                    g.setMinRank(intVal(h, "minRank"));
-                    g.setAvgScore(bdVal(h, "avgScore"));
-                    g.setAvgRank(intVal(h, "avgRank"));
-                    g.setMaxScore(intVal(h, "maxScore"));
-                    g.setMaxRank(intVal(h, "maxRank"));
-                    g.setAdmissionCount(intVal(h, "admissionCount"));
-                    return g;
-                })
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * 解析 history jsonb 为 List<Map>
-     */
-    @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> parseHistoryJson(Object history) {
-        if (history == null) return Collections.emptyList();
-        if (history instanceof List) {
-            return (List<Map<String, Object>>) history;
-        }
-        try {
-            return objectMapper.readValue(history.toString(), HISTORY_TYPE_REF);
-        } catch (Exception e) {
-            log.warn("解析 history jsonb 失败: {}", e.getMessage());
-            return Collections.emptyList();
-        }
-    }
-
-    // ==================== VO 构建 ====================
-
-    private AdmissionMajorPageVO buildMajorVO(AdmissionMajorScore major,
-                                              MemberGaokao gaokao,
-                                              AdmissionGroup group,
-                                              List<String> userConstraints,
-                                              Short minYear) {
-        List<YearScoreVO> historyScores = extractMajorHistory(major, minYear);
-
-        List<AdmissionGroup> historyGroups = majorHistoryToAdmissionGroups(major, minYear);
-
-        SafetyCalcResult safetyResult = safetyLevelService.calculateMajorSafety(
-                gaokao, major, group, historyGroups, userConstraints
-        );
-
-        return AdmissionMajorPageVO.builder()
-                .id(major.getId())
-                .safetyLevel(safetyResult.getSafetyLevel())
-                .levelShort(safetyResult.getLevelShort())
-                .safetyDescription(safetyResult.getSafetyDescription())
-                .majorCode(major.getMajorCode())
-                .majorName(major.getMajorName())
-                .educationLevel(major.getEducationLevel())
-                .duration(major.getDuration())
-                .tuition(major.getTuition())
-                .description(major.getDescription())
-                .constraints(major.getConstraints() == null ? Collections.emptyList() : major.getConstraints())
-                .historyScores(historyScores)
-                .build();
+    private record MajorSafety(AdmissionMajorScore major, SafetyCalcResult safety) {
     }
 
     private AdmissionGroupPageVO buildGroupVO(AdmissionGroup group,
                                                MemberGaokao gaokao,
-                                               List<String> userConstraints,
-                                               List<AdmissionMajorScore> majors,
-                                               SafetyBatchContext ctx,
-                                               Map<Integer, SafetyCalcResult> precomputedMaxSafety,
+                                               SafetyCalcResult maxSafety,
                                                Map<Long, University> universities) {
         SubjectMatchResult matchResult = subjectMatcher.match(gaokao, group);
-        short minYear = historyStartYear(group);
-
-        List<YearScoreVO> historyScores = extractGroupHistory(group, minYear);
-
-        // 优先复用安全系数筛选阶段已计算的结果，避免重复计算
-        SafetyCalcResult maxSafety = precomputedMaxSafety != null
-                ? precomputedMaxSafety.get(group.getId())
-                : null;
-        if (maxSafety == null) {
-            maxSafety = calculateGroupMaxSafety(group, gaokao, userConstraints, majors, minYear, ctx);
-        }
 
         // 院校属性按 universityId 从批量预取结果中取，院校缺失/下架时为 null
         University university = universities.get(group.getUniversityId());
@@ -617,6 +682,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         return AdmissionGroupPageVO.builder()
                 .id(group.getId())
                 .sourceYear(group.getYear())
+                .admissionCount(group.getAdmissionCount())
                 .historicalReference(group.getYear() < gaokao.getGaokaoYear())
                 .masked(false)
                 .safetyLevel(maxSafety.getSafetyLevel())
@@ -627,6 +693,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .provinceName(university != null ? university.getProvinceName() : null)
                 .category(university != null ? university.getCategory() : null)
                 .nature(university != null ? university.getNature() : null)
+                .educationLevel(university != null ? university.getEducationLevel() : null)
                 .recommendationRate(university != null ? university.getRecommendationRate() : null)
                 .hasDoctorate(university != null ? university.getHasDoctorate() : null)
                 .hasMaster(university != null ? university.getHasMaster() : null)
@@ -644,45 +711,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .categoryCount(group.getCategoryCount())
                 .subjectMatch(matchResult.isMatch())
                 .subjectMatchReason(matchResult.getReason())
-                .historyScores(historyScores)
+                .historyScores(admissionHistory.scores(group.getHistory(), group.getYear()))
                 .build();
-    }
-
-    // ==================== 工具方法 ====================
-
-    private YearScoreVO mapToYearScoreVO(Map<String, Object> map) {
-        return YearScoreVO.builder()
-                .year(shortVal(map, "year"))
-                .minScore(intVal(map, "minScore"))
-                .minRank(intVal(map, "minRank"))
-                .avgScore(bdVal(map, "avgScore"))
-                .avgRank(intVal(map, "avgRank"))
-                .maxScore(intVal(map, "maxScore"))
-                .maxRank(intVal(map, "maxRank"))
-                .admissionCount(intVal(map, "admissionCount"))
-                .build();
-    }
-
-    private Integer intVal(Map<String, Object> map, String key) {
-        Object v = map.get(key);
-        if (v == null) return null;
-        if (v instanceof Number) return ((Number) v).intValue();
-        try { return Integer.parseInt(v.toString()); } catch (Exception e) { return null; }
-    }
-
-    private Short shortVal(Map<String, Object> map, String key) {
-        Object v = map.get(key);
-        if (v == null) return null;
-        if (v instanceof Number) return ((Number) v).shortValue();
-        try { return Short.parseShort(v.toString()); } catch (Exception e) { return null; }
-    }
-
-    private BigDecimal bdVal(Map<String, Object> map, String key) {
-        Object v = map.get(key);
-        return v != null ? new BigDecimal(v.toString()) : null;
-    }
-
-    private short historyStartYear(AdmissionGroup group) {
-        return (short) (group.getYear() - ADMISSION_YEAR_LOOKBACK);
     }
 }
