@@ -2,13 +2,15 @@ package com.haifeng.app.service.major;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.haifeng.app.dto.major.MajorListQueryDTO;
+import com.haifeng.app.dto.major.MajorOptionQueryDTO;
 import com.haifeng.app.dto.major.MajorRankingQueryDTO;
+import com.haifeng.app.vo.major.CompetitionBriefVO;
 import com.haifeng.app.vo.major.MajorBriefVO;
 import com.haifeng.app.vo.major.MajorCategoryStatVO;
 import com.haifeng.app.vo.major.MajorDetailVO;
 import com.haifeng.app.vo.major.MajorListVO;
+import com.haifeng.app.vo.major.MajorOptionVO;
 import com.haifeng.app.vo.major.PostgradMajorDirectionBriefVO;
-import com.haifeng.app.vo.major.CompetitionBriefVO;
 import com.haifeng.common.dto.common.BasePageQueryDTO;
 
 import java.util.List;
@@ -24,8 +26,11 @@ public interface MajorService {
     /** 任务1接口2：专业详情（登录） */
     MajorDetailVO detail(Long majorId);
 
-    /** 任务1接口3：按 major_category 分组统计（公开） */
-    List<MajorCategoryStatVO> categoryStats();
+    /** 按 major_category 分组统计（公开）；不传类型时保持原统计口径。 */
+    List<MajorCategoryStatVO> categoryStats(String majorType);
+
+    /** 专业目录候选项（公开），按类别和/或名称关键词筛选。 */
+    List<MajorOptionVO> listOptions(MajorOptionQueryDTO dto);
 
     /** 任务1接口4：薪资/就业排行（Pro） */
     IPage<MajorListVO> ranking(MajorRankingQueryDTO dto);

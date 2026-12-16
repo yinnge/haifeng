@@ -1,6 +1,5 @@
 package com.haifeng.app.service.algorithm;
 
-import com.haifeng.app.vo.algorithm.CheckGroupResultVO;
 import com.haifeng.app.vo.algorithm.ConstraintDetailsVO;
 import com.haifeng.app.vo.algorithm.ConstraintMatchVO;
 
@@ -25,12 +24,4 @@ public interface ConstraintService {
      * @return 约束详情列表
      */
     ConstraintDetailsVO getConstraintDetails(List<String> codes);
-
-    /**
-     * 校验当前用户是否满足专业组约束
-     *
-     * @param groupId 专业组ID
-     * @return 校验结果
-     */
-    CheckGroupResultVO checkGroupConstraints(Integer groupId);
 }

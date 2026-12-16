@@ -6,18 +6,24 @@ import com.baomidou.mybatisplus.core.MybatisMapperBuilderAssistant;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.haifeng.app.dto.major.MajorOptionQueryDTO;
 import com.haifeng.app.service.impl.major.MajorServiceImpl;
-import com.haifeng.app.vo.major.PostgradMajorDirectionBriefVO;
 import com.haifeng.app.vo.major.CompetitionBriefVO;
+import com.haifeng.app.vo.major.MajorCategoryStatVO;
+import com.haifeng.app.vo.major.MajorOptionVO;
+import com.haifeng.app.vo.major.PostgradMajorDirectionBriefVO;
 import com.haifeng.common.dto.common.BasePageQueryDTO;
 import com.haifeng.common.entity.major.Major;
+import com.haifeng.common.exception.BusinessException;
+import com.haifeng.common.mapper.certificate.CompetitionMajorMapper;
 import com.haifeng.common.mapper.major.MajorDetailMapper;
 import com.haifeng.common.mapper.major.MajorMapper;
 import com.haifeng.common.mapper.major.MajorPostgradDirectionMapper;
-import com.haifeng.common.mapper.certificate.CompetitionMajorMapper;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InjectMocks;
@@ -29,7 +35,11 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -43,12 +53,116 @@ class MajorServiceImplTest {
     @InjectMocks private MajorServiceImpl service;
 
     @Captor private ArgumentCaptor<Page<?>> pageCaptor;
+    @Captor private ArgumentCaptor<LambdaQueryWrapper<Major>> majorQueryCaptor;
 
     @BeforeAll
     static void initTableInfoCache() {
         MybatisConfiguration configuration = new MybatisConfiguration();
         MybatisMapperBuilderAssistant assistant = new MybatisMapperBuilderAssistant(configuration, "");
         TableInfoHelper.initTableInfo(assistant, Major.class);
+    }
+
+    @Test
+    void categoryStatsWithoutTypeKeepsLegacyBuckets() {
+        when(majorMapper.countByCategory()).thenReturn(List.of(
+                Map.of("majorCategory", "工学", "count", 4L),
+                Map.of("majorCategory", "", "count", 1L)));
+
+        assertThat(service.categoryStats(null)).containsExactly(
+                new MajorCategoryStatVO("工学", 4), new MajorCategoryStatVO("", 1));
+        verify(majorMapper).countByCategory();
+        verifyNoMoreInteractions(majorMapper);
+    }
+
+    @Test
+    void categoryStatsWithUndergraduateTypeUsesTypedCounts() {
+        when(majorMapper.countByCategoryAndType("本科"))
+                .thenReturn(List.of(Map.of("majorCategory", "工学", "count", 3L)));
+
+        assertThat(service.categoryStats("本科")).containsExactly(new MajorCategoryStatVO("工学", 3));
+        verify(majorMapper).countByCategoryAndType("本科");
+        verifyNoMoreInteractions(majorMapper);
+    }
+
+    @Test
+    void categoryStatsWithoutExactVocationalTypeRowsDoesNotFallBack() {
+        when(majorMapper.countByCategoryAndType("职业本科")).thenReturn(List.of());
+
+        assertThat(service.categoryStats("职业本科")).isEmpty();
+        verify(majorMapper).countByCategoryAndType("职业本科");
+        verifyNoMoreInteractions(majorMapper);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"专科", "职教本科", "", " ", "本科 "})
+    void catalogQueriesRejectUnsupportedOrBlankType(String majorType) {
+        MajorOptionQueryDTO query = optionsQuery(majorType, "工学", null);
+
+        assertThatThrownBy(() -> service.categoryStats(majorType)).isInstanceOfSatisfying(
+                BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+        assertThatThrownBy(() -> service.listOptions(query)).isInstanceOfSatisfying(
+                BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+        verifyNoInteractions(majorMapper);
+    }
+
+    @Test
+    void listOptionsRequiresTypeAndAtLeastOneNonBlankFilter() {
+        assertThatThrownBy(() -> service.listOptions(optionsQuery(null, "工学", null)))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+        assertThatThrownBy(() -> service.listOptions(optionsQuery("本科", null, null)))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+        assertThatThrownBy(() -> service.listOptions(optionsQuery("本科", " ", " \t")))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+        verifyNoInteractions(majorMapper);
+    }
+
+    @Test
+    void listOptionsCombinesFiltersAndProjectsAllMatchingRows() {
+        when(majorMapper.selectList(any())).thenReturn(List.of(
+                Major.builder().id(9007199254740993L).majorName("机电工程").majorCategory("工学").build(),
+                Major.builder().id(9007199254740994L).majorName("机电技术").majorCategory("工学").build()));
+
+        assertThat(service.listOptions(optionsQuery("职业本科", "工学", " 机电 "))).containsExactly(
+                new MajorOptionVO(9007199254740993L, "机电工程", "工学"),
+                new MajorOptionVO(9007199254740994L, "机电技术", "工学"));
+        verify(majorMapper).selectList(majorQueryCaptor.capture());
+        LambdaQueryWrapper<Major> query = majorQueryCaptor.getValue();
+        assertThat(query.getSqlSelect()).isEqualTo("id,major_name,major_category");
+        assertThat(query.getSqlSegment()).contains("status = ", " AND major_type = ", " AND major_category = ",
+                        " AND strpos(major_name, ")
+                .containsPattern("ORDER BY major_name ASC, *id ASC")
+                .doesNotContain(" OR ", "LIMIT", "OFFSET", "机电");
+        assertThat(query.getParamNameValuePairs().values()).containsExactlyInAnyOrder((short) 1, "职业本科", "工学", "机电");
+    }
+
+    @Test
+    void listOptionsAcceptsCategoryOnlyAndKeepsExactCategoryValue() {
+        when(majorMapper.selectList(any())).thenReturn(List.of());
+
+        assertThat(service.listOptions(optionsQuery("本科", " 工学", null))).isEmpty();
+        verify(majorMapper).selectList(majorQueryCaptor.capture());
+        LambdaQueryWrapper<Major> query = majorQueryCaptor.getValue();
+        assertThat(query.getSqlSegment()).contains(" AND major_category = ").doesNotContain("strpos");
+        assertThat(query.getParamNameValuePairs().values()).containsExactlyInAnyOrder((short) 1, "本科", " 工学");
+    }
+
+    @Test
+    void listOptionsAcceptsKeywordOnlyAndTreatsWildcardCharactersLiterally() {
+        when(majorMapper.selectList(any())).thenReturn(List.of());
+
+        assertThat(service.listOptions(optionsQuery("本科", null, "%_"))).isEmpty();
+        verify(majorMapper).selectList(majorQueryCaptor.capture());
+        LambdaQueryWrapper<Major> query = majorQueryCaptor.getValue();
+        assertThat(query.getSqlSegment()).contains(" AND strpos(major_name, ").doesNotContain("major_category", "%_");
+        assertThat(query.getParamNameValuePairs().values()).containsExactlyInAnyOrder((short) 1, "本科", "%_");
+    }
+
+    private static MajorOptionQueryDTO optionsQuery(String type, String category, String keyword) {
+        MajorOptionQueryDTO query = new MajorOptionQueryDTO();
+        query.setMajorType(type);
+        query.setMajorCategory(category);
+        query.setKeyword(keyword);
+        return query;
     }
 
     @Test

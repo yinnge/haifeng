@@ -11,6 +11,7 @@ import com.haifeng.app.vo.university.ChannelOptionVO;
 import com.haifeng.app.vo.university.UniversityBriefVO;
 import com.haifeng.app.vo.university.UniversityChannelListVO;
 import com.haifeng.app.vo.university.UniversityDetailVO;
+import com.haifeng.app.vo.university.UniversityFilterOptionsVO;
 import com.haifeng.app.vo.university.UniversityListVO;
 import com.haifeng.app.vo.university.UniversityStatsVO;
 import com.haifeng.common.entity.special.SpecialChannel;
@@ -32,6 +33,9 @@ import org.springframework.util.StringUtils;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -111,6 +115,61 @@ public class UniversityServiceImpl implements UniversityService {
         // 封面图：批查详情表取轮播首图，避免逐行 N+1
         Map<Long, String> coverMap = loadCoverImages(entityPage.getRecords());
         return entityPage.convert(e -> toListVO(e, coverMap.get(e.getId())));
+    }
+
+    @Override
+    public UniversityFilterOptionsVO filterOptions() {
+        List<University> universities = universityMapper.selectList(new LambdaQueryWrapper<University>()
+                .select(University::getProvinceName, University::getCityName, University::getTags,
+                        University::getFamousUnion, University::getNature, University::getEducationLevel,
+                        University::getCategory, University::getDepartment)
+                .eq(University::getStatus, STATUS_PUBLISHED));
+
+        Map<String, Set<String>> citiesByProvince = new TreeMap<>();
+        Set<String> tags = new TreeSet<>();
+        Set<String> famousUnion = new TreeSet<>();
+        Set<String> nature = new TreeSet<>();
+        Set<String> educationLevel = new TreeSet<>();
+        Set<String> category = new TreeSet<>();
+        Set<String> department = new TreeSet<>();
+        for (University university : universities) {
+            String provinceName = university.getProvinceName();
+            if (StringUtils.hasText(provinceName)) {
+                addFilterOption(citiesByProvince.computeIfAbsent(provinceName, key -> new TreeSet<>()),
+                        university.getCityName());
+            }
+            addFilterOptions(tags, university.getTags());
+            addFilterOptions(famousUnion, university.getFamousUnion());
+            addFilterOption(nature, university.getNature());
+            addFilterOption(educationLevel, university.getEducationLevel());
+            addFilterOption(category, university.getCategory());
+            addFilterOption(department, university.getDepartment());
+        }
+
+        return UniversityFilterOptionsVO.builder()
+                .locations(citiesByProvince.entrySet().stream()
+                        .map(entry -> new UniversityFilterOptionsVO.Location(entry.getKey(), List.copyOf(entry.getValue())))
+                        .toList())
+                .tags(List.copyOf(tags))
+                .famousUnion(List.copyOf(famousUnion))
+                .nature(List.copyOf(nature))
+                .educationLevel(List.copyOf(educationLevel))
+                .category(List.copyOf(category))
+                .department(List.copyOf(department))
+                .build();
+    }
+
+    private static void addFilterOptions(Set<String> options, List<String> values) {
+        if (values != null) {
+            values.forEach(value -> addFilterOption(options, value));
+        }
+    }
+
+    private static void addFilterOption(Set<String> options, String value) {
+        if (StringUtils.hasText(value)) {
+            // 保留原值（包括首尾空格），以便用于数据库精确匹配。
+            options.add(value);
+        }
     }
 
     @Override

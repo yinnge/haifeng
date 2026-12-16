@@ -2,6 +2,7 @@ package com.haifeng.app.controller.major;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.haifeng.app.dto.major.MajorListQueryDTO;
+import com.haifeng.app.dto.major.MajorOptionQueryDTO;
 import com.haifeng.app.dto.major.MajorRankingQueryDTO;
 import com.haifeng.app.service.major.MajorService;
 import com.haifeng.app.vo.major.CompetitionBriefVO;
@@ -9,6 +10,7 @@ import com.haifeng.app.vo.major.MajorBriefVO;
 import com.haifeng.app.vo.major.MajorCategoryStatVO;
 import com.haifeng.app.vo.major.MajorDetailVO;
 import com.haifeng.app.vo.major.MajorListVO;
+import com.haifeng.app.vo.major.MajorOptionVO;
 import com.haifeng.app.vo.major.PostgradMajorDirectionBriefVO;
 import com.haifeng.common.annotation.RequireLogin;
 import com.haifeng.common.annotation.RequireVip;
@@ -60,10 +62,17 @@ public class MajorController {
         return R.ok(majorService.listDegreeAwardedOptions(dto));
     }
 
-    /** 任务1接口3：按 major_category 分组统计（公开） */
+    /** 按 major_category 分组统计（公开，可指定专业类型）。 */
     @GetMapping("/category-stats")
-    public R<List<MajorCategoryStatVO>> categoryStats() {
-        return R.ok(majorService.categoryStats());
+    public R<List<MajorCategoryStatVO>> categoryStats(
+            @RequestParam(name = "majorType", required = false) String majorType) {
+        return R.ok(majorService.categoryStats(majorType));
+    }
+
+    /** 专业目录候选项（公开，按类别和/或名称关键词筛选，不分页）。 */
+    @GetMapping("/options")
+    public R<List<MajorOptionVO>> options(@Valid MajorOptionQueryDTO dto) {
+        return R.ok(majorService.listOptions(dto));
     }
 
     /** 任务1接口4：薪资/就业排行 */

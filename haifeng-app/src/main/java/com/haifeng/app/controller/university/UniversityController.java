@@ -7,6 +7,7 @@ import com.haifeng.app.service.university.UniversityService;
 import com.haifeng.app.vo.university.ChannelOptionVO;
 import com.haifeng.app.vo.university.UniversityChannelListVO;
 import com.haifeng.app.vo.university.UniversityDetailVO;
+import com.haifeng.app.vo.university.UniversityFilterOptionsVO;
 import com.haifeng.app.vo.university.UniversityListVO;
 import com.haifeng.app.vo.university.UniversityStatsVO;
 import com.haifeng.common.annotation.RequireLogin;
@@ -37,6 +38,12 @@ public class UniversityController {
     @GetMapping("/list")
     public R<IPage<UniversityListVO>> list(@Valid UniversityQueryDTO dto) {
         return R.ok(universityService.page(dto));
+    }
+
+    /** 已发布院校的动态筛选选项，免登录，不受当前列表筛选影响 */
+    @GetMapping("/filter-options")
+    public R<UniversityFilterOptionsVO> filterOptions() {
+        return R.ok(universityService.filterOptions());
     }
 
     /** 院校统计概览（985/211/双一流/本科数量），免登录，不受列表筛选影响 */

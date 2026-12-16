@@ -3,7 +3,7 @@ package com.haifeng.common.service.algorithm.safety.calculator;
 import com.haifeng.common.entity.algorithm.ConstraintDict;
 import com.haifeng.common.entity.algorithm.GaokaoConfig;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
-import com.haifeng.common.mapper.algorithm.GaokaoConfigMapper;
+import com.haifeng.common.service.algorithm.config.GaokaoConfigCache;
 import com.haifeng.common.service.algorithm.safety.dto.ConstraintWeightResult;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
 public class ConstraintWeightCalculator {
 
     private final ConstraintDictMapper constraintDictMapper;
-    private final GaokaoConfigMapper gaokaoConfigMapper;
+    private final GaokaoConfigCache gaokaoConfigCache;
 
     /**
      * 计算约束权重（DB 版）
@@ -38,8 +38,8 @@ public class ConstraintWeightCalculator {
             return ConstraintWeightResult.ok();
         }
 
-        // 每次计算实时加载配置，确保配置更新即时生效
-        GaokaoConfig config = gaokaoConfigMapper.selectSingleton();
+        // 走进程内缓存，避免逐专业重复查同一行全局配置
+        GaokaoConfig config = gaokaoConfigCache.get();
         BigDecimal weightSoftGroup = config != null ? config.getWeightSoftGroup() : BigDecimal.valueOf(0.6);
         BigDecimal weightSoftBoth = config != null ? config.getWeightSoftBoth() : BigDecimal.valueOf(0.3);
 

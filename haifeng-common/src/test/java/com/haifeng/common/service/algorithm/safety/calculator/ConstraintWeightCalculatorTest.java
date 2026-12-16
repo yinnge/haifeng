@@ -2,7 +2,7 @@ package com.haifeng.common.service.algorithm.safety.calculator;
 
 import com.haifeng.common.entity.algorithm.ConstraintDict;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
-import com.haifeng.common.mapper.algorithm.GaokaoConfigMapper;
+import com.haifeng.common.service.algorithm.config.GaokaoConfigCache;
 import com.haifeng.common.service.algorithm.safety.dto.ConstraintWeightResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,7 +28,7 @@ class ConstraintWeightCalculatorTest {
     private ConstraintDictMapper constraintDictMapper;
 
     @Mock
-    private GaokaoConfigMapper gaokaoConfigMapper;
+    private GaokaoConfigCache gaokaoConfigCache;
 
     @InjectMocks
     private ConstraintWeightCalculator calculator;

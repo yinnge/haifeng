@@ -2,10 +2,10 @@ package com.haifeng.common.service.algorithm.safety;
 
 import com.haifeng.common.entity.algorithm.*;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
-import com.haifeng.common.mapper.algorithm.GaokaoConfigMapper;
 import com.haifeng.common.mapper.algorithm.ProvinceConfigMapper;
 import com.haifeng.common.mapper.algorithm.SafetyLevelDictMapper;
 import com.haifeng.common.mapper.algorithm.ScoreRankMapper;
+import com.haifeng.common.service.algorithm.config.GaokaoConfigCache;
 import com.haifeng.common.service.algorithm.safety.calculator.ConstraintWeightCalculator;
 import com.haifeng.common.service.algorithm.safety.calculator.ScoreBasedCalculator;
 import com.haifeng.common.service.algorithm.safety.dto.BaseScoreResult;
@@ -36,7 +36,7 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
     private final ProvinceConfigMapper provinceConfigMapper;
     private final ScoreRankMapper scoreRankMapper;
     private final ConstraintDictMapper constraintDictMapper;
-    private final GaokaoConfigMapper gaokaoConfigMapper;
+    private final GaokaoConfigCache gaokaoConfigCache;
     private final SafetyLevelDictCache safetyLevelDictCache;
 
     @Override
@@ -58,8 +58,8 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
                 ? provinceConfigMapper.selectByProvince(gaokao.getGaokaoProvince())
                 : null;
 
-        // 3. 约束权重配置（单例）
-        GaokaoConfig gaokaoConfig = gaokaoConfigMapper.selectSingleton();
+        // 3. 约束权重配置（单例，走进程内缓存，一次请求只读一次）
+        GaokaoConfig gaokaoConfig = gaokaoConfigCache.get();
 
         // 4. 用户约束 severity 映射（专业明细 constraints 存名称，故以字典 name 为 key）
         Map<String, String> severityMap = Collections.emptyMap();
@@ -226,13 +226,14 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
             return SafetyCalcResult.noData();
         }
 
-        // 3. 计算基础分（使用预取的密度、省配置）
+        // 3. 计算基础分（使用预取的密度、省配置、全局配置，批量场景零查库）
         BaseScoreResult base = scoreBasedCalculator.calculate(
                 gaokao,
                 historyGroups,
                 ctx != null ? ctx.getDensity() : null,
                 ctx != null ? ctx.getProvinceConfig() : null,
-                group.getBatch()
+                group.getBatch(),
+                ctx != null ? ctx.getGaokaoConfig() : gaokaoConfigCache.get()
         );
         if (base.isInsufficient()) {
             return SafetyCalcResult.insufficient(base.getReason());

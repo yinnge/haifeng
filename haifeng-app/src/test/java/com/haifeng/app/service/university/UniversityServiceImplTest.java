@@ -11,6 +11,7 @@ import com.haifeng.app.dto.university.UniversityQueryDTO;
 import com.haifeng.app.service.impl.university.UniversityServiceImpl;
 import com.haifeng.app.vo.university.ChannelOptionVO;
 import com.haifeng.app.vo.university.UniversityDetailVO;
+import com.haifeng.app.vo.university.UniversityFilterOptionsVO;
 import com.haifeng.app.vo.university.UniversityListVO;
 import com.haifeng.app.vo.university.UniversityStatsVO;
 import com.haifeng.common.entity.special.SpecialChannel;
@@ -31,11 +32,14 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -197,6 +201,68 @@ class UniversityServiceImplTest {
         capturePageWrapper(dto);
 
         verifyNoInteractions(specialChannelUniversityMapper);
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void filterOptions_groupsAndSortsExactNonblankValuesFromPublishedUniversities() {
+        University first = University.builder().provinceName("北京市").cityName("海淀区")
+                .tags(Arrays.asList("985", "985", "", null)).famousUnion(List.of("C9", "\n"))
+                .nature("公办").educationLevel("本科").category("综合").department("教育部").build();
+        University second = University.builder().provinceName("北京市").cityName(" 市辖区 ")
+                .tags(List.of(" 211 ")).famousUnion(List.of(" E9 ", "C9"))
+                .nature(" 公办 ").educationLevel(" 本科 ").category(" 综合 ").department(" 教育部 ").build();
+        University shortName = University.builder().provinceName("北京").cityName("海淀区").build();
+        University provinceOnly = University.builder().provinceName("广东省").cityName("\t ")
+                .tags(List.of()).famousUnion(Arrays.asList(null, ""))
+                .nature(" ").educationLevel("\t").category("\n").department("").build();
+        University noProvince = University.builder().provinceName(" ").cityName("孤立城市")
+                .tags(List.of("双一流")).build();
+        ArgumentCaptor<LambdaQueryWrapper<University>> queries = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        when(universityMapper.selectList(queries.capture()))
+                .thenReturn(List.of(provinceOnly, first, second, first, shortName, noProvince))
+                .thenReturn(List.of(noProvince, shortName, first, second, provinceOnly));
+
+        UniversityFilterOptionsVO options = service.filterOptions();
+
+        assertThat(options.getLocations()).containsExactly(
+                new UniversityFilterOptionsVO.Location("北京", List.of("海淀区")),
+                new UniversityFilterOptionsVO.Location("北京市", List.of(" 市辖区 ", "海淀区")),
+                new UniversityFilterOptionsVO.Location("广东省", List.of()));
+        assertThat(options.getTags()).containsExactly(" 211 ", "985", "双一流");
+        assertThat(options.getFamousUnion()).containsExactly(" E9 ", "C9");
+        assertThat(options.getNature()).containsExactly(" 公办 ", "公办");
+        assertThat(options.getEducationLevel()).containsExactly(" 本科 ", "本科");
+        assertThat(options.getCategory()).containsExactly(" 综合 ", "综合");
+        assertThat(options.getDepartment()).containsExactly(" 教育部 ", "教育部");
+        assertThat(service.filterOptions()).isEqualTo(options);
+
+        assertThat(queries.getAllValues()).allSatisfy(query -> {
+            assertThat(query.getSqlSegment()).contains("status = #{");
+            assertThat(query.getParamNameValuePairs().values()).containsExactly((short) 1);
+            assertThat(query.getSqlSelect()).isEqualTo(
+                    "province_name,city_name,tags,famous_union,nature,education_level,category,department");
+        });
+        verify(universityMapper, times(2)).selectList(any(Wrapper.class));
+        verifyNoInteractions(universityDetailMapper, specialChannelUniversityMapper, specialChannelMapper);
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void filterOptions_emptySourceReturnsEmptyListsAndIsNotCached() {
+        when(universityMapper.selectList(any(Wrapper.class))).thenReturn(List.of())
+                .thenReturn(List.of(University.builder().tags(List.of("新标签")).build()));
+
+        UniversityFilterOptionsVO empty = service.filterOptions();
+
+        assertThat(empty.getLocations()).isEmpty();
+        assertThat(empty.getTags()).isEmpty();
+        assertThat(empty.getFamousUnion()).isEmpty();
+        assertThat(empty.getNature()).isEmpty();
+        assertThat(empty.getEducationLevel()).isEmpty();
+        assertThat(empty.getCategory()).isEmpty();
+        assertThat(empty.getDepartment()).isEmpty();
+        assertThat(service.filterOptions().getTags()).containsExactly("新标签");
     }
 
     /** 统计概览：985/211/双一流按 tags 包含独立计数，本科=本科+本专兼招。 */
