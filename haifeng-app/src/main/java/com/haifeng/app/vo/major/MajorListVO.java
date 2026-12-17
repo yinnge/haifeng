@@ -23,6 +23,8 @@ public class MajorListVO implements Serializable {
     private Long id;
     private String majorCode;
     private String majorName;
+    /** 专业类型：本科 / 专科 / 职业本科 */
+    private String majorType;
     private String disciplineName;
     private String majorCategory;
     private String parentCategory;

@@ -34,6 +34,10 @@ import java.util.List;
  * C 端专业管理（spec 任务1）
  * 接口1/3 公开，接口2 需登录，接口4 需 Pro
  * 新增：任务1接口1（关联查询）需 Pro
+ *
+ * <p>专业类型（majorType）共三种，与 t_major.major_type 一致：本科 / 专科 / 职业本科。
+ * /list 与 /degree-awarded/options 为动态等值过滤，三值均可查询；
+ * /category-stats 与 /options 走考研目录白名单（本科 / 职业本科），专科不在其口径内。
  */
 @Validated
 @RestController
