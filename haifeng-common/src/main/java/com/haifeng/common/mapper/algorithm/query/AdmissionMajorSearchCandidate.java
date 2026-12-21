@@ -12,4 +12,5 @@ public class AdmissionMajorSearchCandidate {
     Short sourceYear;
     String batch;
     Integer admissionCount;
+    Integer enrollmentCount;
 }

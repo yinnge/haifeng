@@ -82,7 +82,7 @@ class AdmissionMajorSearchPagerTest {
     }
 
     @Test
-    void defaultUsesGlobalSafetyThenSqlCountOrderAndKeepsMissingAfterZero() {
+    void defaultUsesGlobalSafetyThenSqlEnrollmentCountOrderAndKeepsMissingAfterZero() {
         AdmissionGroupCriteria criteria = criteria(null);
         when(searchMapper.selectCandidatesByCondition(criteria)).thenReturn(List.of(
                 candidate(1, 50), candidate(2, 30), candidate(3, 20), candidate(4, 3), candidate(5, null)));
@@ -99,7 +99,8 @@ class AdmissionMajorSearchPagerTest {
         assertThat(second.getTotal()).isEqualTo(-1);
         assertThat(ids(second)).containsExactly(2, 5);
         assertThat(ids(third)).containsExactly(4);
-        assertThat(second.getRecords().get(1).admissionCount()).isNull();
+        assertThat(second.getRecords().get(1).enrollmentCount()).isNull();
+        assertThat(second.getRecords().get(1).admissionCount()).isEqualTo(100);
         assertThat(second.getRecords().get(1).major().getHistoryScores().get(0).getAdmissionCount()).isEqualTo(60);
         assertThat(first.getRecords().get(0).groupId()).isEqualTo(9);
         assertThat(first.getRecords().get(0).universityId()).isEqualTo(773L);
@@ -129,7 +130,7 @@ class AdmissionMajorSearchPagerTest {
 
     @Test
     void explicitDatabaseSortUsesSqlPageAndCountsOnlyFirstPage() {
-        AdmissionGroupCriteria criteria = criteria(AdmissionGroupSort.ADMISSION_COUNT_ASC);
+        AdmissionGroupCriteria criteria = criteria(AdmissionGroupSort.ENROLLMENT_COUNT_ASC);
         when(searchMapper.selectPageByCondition(criteria, 1, 0)).thenReturn(List.of(candidate(1, 0)));
         when(searchMapper.selectPageByCondition(criteria, 1, 1)).thenReturn(List.of(candidate(2, null)));
         when(searchMapper.countByCondition(criteria)).thenReturn(2L);
@@ -141,7 +142,8 @@ class AdmissionMajorSearchPagerTest {
         IPage<AdmissionMajorSearchPageVO> second = pager.page(criteria, ARCHIVE, UNFILTERED, 2, 1);
 
         assertThat(first.getTotal()).isEqualTo(2);
-        assertThat(first.getRecords().get(0).admissionCount()).isZero();
+        assertThat(first.getRecords().get(0).enrollmentCount()).isZero();
+        assertThat(first.getRecords().get(0).admissionCount()).isEqualTo(100);
         assertThat(second.getTotal()).isEqualTo(-1);
         assertThat(ids(second)).containsExactly(2);
         verify(searchMapper).countByCondition(criteria);
@@ -185,9 +187,9 @@ class AdmissionMajorSearchPagerTest {
         return AdmissionGroupCriteria.builder().sort(sort).build();
     }
 
-    private static AdmissionMajorSearchCandidate candidate(int id, Integer count) {
+    private static AdmissionMajorSearchCandidate candidate(int id, Integer enrollmentCount) {
         return AdmissionMajorSearchCandidate.builder().id(id).groupId(9).sourceYear((short) 2026)
-                .batch("本科批").admissionCount(count).build();
+                .batch("本科批").admissionCount(100).enrollmentCount(enrollmentCount).build();
     }
 
     private static GroupSafetyCache.CachedSafety exact(String level) {

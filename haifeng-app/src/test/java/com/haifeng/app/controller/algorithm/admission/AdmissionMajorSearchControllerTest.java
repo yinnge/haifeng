@@ -79,6 +79,53 @@ class AdmissionMajorSearchControllerTest {
         assertThat(captureQuery(path).getCatalogMajorIds()).containsExactly(42L, SNOWFLAKE_ID);
     }
 
+    @ParameterizedTest
+    @CsvSource(value = {
+            SEARCH_PATH + ", null, null", GROUP_PATH + ", null, null",
+            SEARCH_PATH + ", 0, null", GROUP_PATH + ", 0, null",
+            SEARCH_PATH + ", null, 8000", GROUP_PATH + ", null, 8000",
+            SEARCH_PATH + ", 6000, 6000", GROUP_PATH + ", 6000, 6000"
+    }, nullValues = "null")
+    void bindsOptionalIntegerTuitionBounds(String path, Integer minTuition, Integer maxTuition) throws Exception {
+        var request = get(path).param("batch", BATCH);
+        if (minTuition != null) {
+            request.param("minTuition", minTuition.toString());
+        }
+        if (maxTuition != null) {
+            request.param("maxTuition", maxTuition.toString());
+        }
+        mvc.perform(request)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        AdmissionGroupQueryDTO dto = captureQuery(path);
+        assertThat(dto.getMinTuition()).isEqualTo(minTuition);
+        assertThat(dto.getMaxTuition()).isEqualTo(maxTuition);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {SEARCH_PATH, GROUP_PATH})
+    void rejectsNegativeOrNonIntegerTuitionBeforeCallingService(String path) throws Exception {
+        for (String parameter : List.of("minTuition", "maxTuition")) {
+            for (String invalid : List.of("-1", "1.5", "2147483648")) {
+                mvc.perform(get(path).param("batch", BATCH).param(parameter, invalid))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value(400));
+            }
+        }
+        verifyNoInteractions(service);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {SEARCH_PATH, GROUP_PATH})
+    void rejectsReversedTuitionRangeBeforeCallingService(String path) throws Exception {
+        mvc.perform(get(path).param("batch", BATCH).param("minTuition", "6001").param("maxTuition", "6000"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        verifyNoInteractions(service);
+    }
+
     @Test
     void searchBindsExistingFiltersAndSortAlongsideCatalogMajorIds() throws Exception {
         mvc.perform(get(SEARCH_PATH).param("batch", BATCH)
@@ -103,7 +150,6 @@ class AdmissionMajorSearchControllerTest {
         assertThat(dto.getSize()).isEqualTo(20);
         assertThat(dto.getGaokaoProvince()).isEqualTo("广西");
         assertThat(dto.getGaokaoYear()).isEqualTo((short) 2026);
-        assertThat(dto.getSubjectFilter()).isTrue();
         assertThat(dto.getMinSafetyLevel()).isEqualByComparingTo("0.2");
         assertThat(dto.getMaxSafetyLevel()).isEqualByComparingTo("0.8");
         assertThat(dto.getLocations()).hasSize(1);
@@ -175,13 +221,14 @@ class AdmissionMajorSearchControllerTest {
                 .id(11)
                 .majorCode("080901")
                 .majorName("计算机科学与技术")
+                .tuition(5500)
                 .safetyLevel(new BigDecimal("0.65"))
                 .historyScores(List.of(YearScoreVO.builder().year((short) 2025).minScore(580).build()))
                 .build();
         long universityId = 1_963_748_291_054_372_866L;
         Page<AdmissionMajorSearchPageVO> page = new Page<>(1, 10, 1);
         page.setRecords(List.of(new AdmissionMajorSearchPageVO(major, 21, universityId, "示例大学",
-                "001", "物理组", "1234", BATCH, (short) 2025, true, 35, null)));
+                "001", "物理组", "1234", BATCH, (short) 2025, true, 35, 50, null)));
         when(service.searchMajors(any(AdmissionGroupQueryDTO.class))).thenReturn(page);
 
         mvc.perform(get(SEARCH_PATH).param("batch", BATCH))
@@ -191,6 +238,8 @@ class AdmissionMajorSearchControllerTest {
                 .andExpect(jsonPath("$.data.records[0].id").value(11))
                 .andExpect(jsonPath("$.data.records[0].majorCode").value("080901"))
                 .andExpect(jsonPath("$.data.records[0].majorName").value("计算机科学与技术"))
+                .andExpect(jsonPath("$.data.records[0].tuition").isNumber())
+                .andExpect(jsonPath("$.data.records[0].tuition").value(5500))
                 .andExpect(jsonPath("$.data.records[0].safetyLevel").value(0.65))
                 .andExpect(jsonPath("$.data.records[0].historyScores[0].minScore").value(580))
                 .andExpect(jsonPath("$.data.records[0].groupId").value(21))
@@ -199,6 +248,8 @@ class AdmissionMajorSearchControllerTest {
                 .andExpect(jsonPath("$.data.records[0].universityId").value(Long.toString(universityId)))
                 .andExpect(jsonPath("$.data.records[0].universityName").value("示例大学"))
                 .andExpect(jsonPath("$.data.records[0].sourceYear").value(2025))
+                .andExpect(jsonPath("$.data.records[0].enrollmentCount").value(50))
+                .andExpect(jsonPath("$.data.records[0].admissionCount").value(35))
                 .andExpect(jsonPath("$.data.records[0].historicalReference").value(true))
                 .andExpect(jsonPath("$.data.records[0].major").doesNotHaveJsonPath());
     }

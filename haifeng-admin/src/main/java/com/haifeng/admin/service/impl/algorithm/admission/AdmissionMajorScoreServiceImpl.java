@@ -65,6 +65,7 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Integer add(AdmissionMajorScoreAddDTO dto) {
+        validateTuition(dto.getTuition());
         validateGroupExists(dto.getGroupId());
 
         if (existsByGroupIdAndMajorCode(dto.getGroupId(), dto.getMajorCode(), null)) {
@@ -104,6 +105,7 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void update(Integer id, AdmissionMajorScoreAddDTO dto) {
+        validateTuition(dto.getTuition());
         AdmissionMajorScore existing = admissionMajorScoreMapper.selectByIdCustom(id);
         if (existing == null) {
             throw new BusinessException(404, "专业录取明细不存在");
@@ -206,6 +208,7 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("year", year);
         entry.put("admissionCount", dto.getAdmissionCount());
+        entry.put("enrollmentCount", dto.getEnrollmentCount());
         entry.put("minScore", dto.getMinScore());
         entry.put("minRank", dto.getMinRank());
         entry.put("avgScore", dto.getAvgScore());
@@ -222,6 +225,12 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
             return new ArrayList<>((List<Map<String, Object>>) history);
         }
         return new ArrayList<>();
+    }
+
+    private void validateTuition(Integer tuition) {
+        if (tuition != null && tuition < 0) {
+            throw new BusinessException(400, AdmissionMajorScoreAddDTO.TUITION_RANGE_MESSAGE);
+        }
     }
 
     private void validateGroupExists(Integer groupId) {

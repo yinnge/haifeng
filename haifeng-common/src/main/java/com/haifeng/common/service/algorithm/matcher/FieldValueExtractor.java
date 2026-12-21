@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -15,6 +16,12 @@ import java.util.function.Function;
 public class FieldValueExtractor {
 
     private static final Map<String, Function<MemberGaokao, Object>> FIELD_GETTERS = new HashMap<>();
+
+    /** 单科成绩字段。标准分省份（海南）的单科不是原始分，引用这些字段的约束不能参与判断。 */
+    public static final Set<String> SUBJECT_SCORE_FIELDS = Set.of(
+            "score_chinese", "score_math", "score_english",
+            "score_physics", "score_chemistry", "score_biology",
+            "score_politics", "score_history", "score_geography", "score_technology");
 
     static {
         // 身体视觉条件
@@ -62,6 +69,7 @@ public class FieldValueExtractor {
         FIELD_GETTERS.put("score_politics", MemberGaokao::getScorePolitics);
         FIELD_GETTERS.put("score_history", MemberGaokao::getScoreHistory);
         FIELD_GETTERS.put("score_geography", MemberGaokao::getScoreGeography);
+        FIELD_GETTERS.put("score_technology", MemberGaokao::getScoreTechnology);
 
         // 批次信息
         FIELD_GETTERS.put("batch", MemberGaokao::getBatch);

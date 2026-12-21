@@ -53,7 +53,7 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
      */
     @Update("UPDATE t_admission_group SET " +
             "university_id = #{universityId}, university_name = #{universityName}, city_name = #{cityName}, " +
-            "year = #{year}, province = #{province}, batch = #{batch}, " +
+            "year = #{year}, province = #{province}, batch = #{batch}, subject_type = #{subjectType}, " +
             "enrollment_code = #{enrollmentCode}, group_code = #{groupCode}, group_name = #{groupName}, " +
             "subjects = #{subjects,typeHandler=com.haifeng.common.config.StringListTypeHandler}, " +
             "requirement_type = #{requirementType}, description = #{description}, " +
@@ -66,6 +66,7 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             "AND year = #{year} " +
             "AND province = #{province} " +
             "AND batch = #{batch} " +
+            "AND subject_type = #{subjectType} " +
             "AND group_code = #{groupCode} " +
             "AND is_deleted = FALSE " +
             "LIMIT 1")
@@ -74,6 +75,7 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             @Param("year") Short year,
             @Param("province") String province,
             @Param("batch") String batch,
+            @Param("subjectType") String subjectType,
             @Param("groupCode") String groupCode);
 
     /**
@@ -91,6 +93,7 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             "</if>" +
             "<if test='year != null'>AND year = #{year} </if>" +
             "<if test='province != null and province != \"\"'>AND province = #{province} </if>" +
+            "<if test='subjectType != null and subjectType != \"\"'>AND subject_type = #{subjectType} </if>" +
             "<if test='requirementType != null and requirementType != \"\"'>AND requirement_type = #{requirementType} </if>" +
             "<if test='enrollmentCode != null and enrollmentCode != \"\"'>AND enrollment_code LIKE '%' || #{enrollmentCode} || '%' </if>" +
             "<if test='groupCode != null and groupCode != \"\"'>AND group_code LIKE '%' || #{groupCode} || '%' </if>" +
@@ -107,6 +110,7 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
                                                        @Param("universityName") String universityName,
                                                        @Param("year") Short year,
                                                        @Param("province") String province,
+                                                       @Param("subjectType") String subjectType,
                                                        @Param("requirementType") String requirementType,
                                                        @Param("enrollmentCode") String enrollmentCode,
                                                        @Param("groupCode") String groupCode,
@@ -135,16 +139,19 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     String APP_GROUP_FILTER_JOIN = "<if test='criteria.universityFilter'>" + APP_UNIVERSITY_JOIN + "</if>";
 
     // 只解析一次所选有效目录。无目录 ID 的明细只能用精确名称匹配，且重名检查包含下架目录。
+    // any_name：不判重的标准名，供大类明细的 extra_major_names 数组交集匹配使用（重名专业也必须能命中）。
     String APP_CATALOG_MAJOR_CTE = """
             <if test='criteria.catalogMajorFilter'>
               WITH selected_catalog_major AS (
                 SELECT catalog.id,
+                       catalog.major_name AS any_name,
                        CASE WHEN NOT EXISTS (
                          SELECT 1 FROM t_major other
                          WHERE other.major_name = catalog.major_name AND other.id != catalog.id
                        ) THEN catalog.major_name END AS unique_name
                 FROM t_major catalog
                 WHERE catalog.status = 1
+                  AND catalog.major_name IS NOT NULL
                   AND catalog.id IN
                   <foreach collection='criteria.catalogMajorIds' item='catalogId' open='(' separator=',' close=')'>
                     #{catalogId}
@@ -154,18 +161,92 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             """;
 
     // 明细表别名 m；已关联目录的明细不按名称或招生专业代码回退。
+    // 第三条：招生大类明细（major_name=工科试验班等）靠 extra_major_names 命中真实专业。
+    // 用 &&（有交集）而非 @>（被包含）：DTO 约定同字段内任一专业命中即可。
     String APP_CATALOG_MAJOR_MATCH = """
             AND (m.major_id IN (SELECT id FROM selected_catalog_major)
-              OR (m.major_id IS NULL AND m.major_name IN (SELECT unique_name FROM selected_catalog_major)))
+              OR (m.major_id IS NULL AND m.major_name IN (SELECT unique_name FROM selected_catalog_major))
+              OR (m.extra_major_names &amp;&amp; ARRAY(SELECT any_name::text FROM selected_catalog_major)))
             """;
 
-    // 分页、计数和安全系数候选集共用目录条件。g.province 是招生省份，不是院校所在地。
+    // 所选目录、限制标签和学费范围必须由同一条有效明细命中。
+    String APP_DETAIL_MATCH = """
+              AND m.is_deleted = FALSE
+            <if test='criteria.catalogMajorFilter'>
+            """ + APP_CATALOG_MAJOR_MATCH + """
+            </if>
+            <if test='criteria.includeConstraintNames != null and !criteria.includeConstraintNames.isEmpty()'>
+              AND m.constraints &amp;&amp; #{criteria.includeConstraintNames,typeHandler=com.haifeng.common.config.StringListTypeHandler}
+            </if>
+            <if test='criteria.excludeConstraintNames != null and !criteria.excludeConstraintNames.isEmpty()'>
+              AND NOT COALESCE(m.constraints &amp;&amp; #{criteria.excludeConstraintNames,typeHandler=com.haifeng.common.config.StringListTypeHandler}, FALSE)
+            </if>
+            <if test='criteria.tuitionFilter'>
+              AND m.tuition IS NOT NULL
+              <if test='criteria.minTuition != null'>AND m.tuition &gt;= #{criteria.minTuition}</if>
+              <if test='criteria.maxTuition != null'>AND m.tuition &lt;= #{criteria.maxTuition}</if>
+            </if>
+            """;
+
+    String APP_LEGACY_SUBJECT_MARK = "g.subjects IN (ARRAY['文科'], ARRAY['理科'])";
+
+    // 传统单元素兼容未填类型与旧「必选1」写法；仍须匹配科类标记，也不是具体必选科目。
+    // 其他未配置或格式无效的要求不视为「不限」（包括科目不在该省科目池内，如非浙江省份填「技术」）。
+    // 该 CASE 与科类过滤相互独立：3+3 的「不分文理」只放开科类，组内选科要求照样生效。
+    String APP_GROUP_SUBJECT_MATCH = """
+              AND CASE
+                WHEN
+            """ + APP_LEGACY_SUBJECT_MARK + """
+                  THEN (NULLIF(BTRIM(g.requirement_type), '') IS NULL OR g.requirement_type IN ('不限', '必选1'))
+                       AND #{criteria.userSubjects}::text[] @&gt; g.subjects
+                WHEN g.requirement_type = '不限' THEN TRUE
+                <if test='!criteria.unrestrictedSubjectsOnly'>
+                  WHEN array_ndims(g.subjects) = 1
+                    AND cardinality(g.subjects) = CASE g.requirement_type
+                      WHEN '必选1' THEN 1
+                      WHEN '必选2' THEN 2 WHEN '2选1' THEN 2
+                      WHEN '必选3' THEN 3 WHEN '3选1' THEN 3
+                    END
+                    AND g.subjects &lt;@ #{criteria.groupSubjects}::text[]
+                    AND cardinality(g.subjects) = (SELECT COUNT(DISTINCT s.subject) FROM unnest(g.subjects) AS s(subject))
+                  THEN CASE WHEN g.requirement_type IN ('2选1', '3选1') THEN g.subjects &amp;&amp; #{criteria.userSubjects}::text[]
+                            ELSE #{criteria.userSubjects}::text[] @&gt; g.subjects END
+                </if>
+                ELSE FALSE
+              END
+            <if test='criteria.requiredSubjects != null and !criteria.requiredSubjects.isEmpty()'>
+              AND g.requirement_type IN ('必选1', '必选2', '必选3')
+              AND NOT (""" + APP_LEGACY_SUBJECT_MARK + """
+              )
+              AND g.subjects @&gt; #{criteria.requiredSubjects,typeHandler=com.haifeng.common.config.StringListTypeHandler}
+            </if>
+            """;
+
+    // 分页、计数和安全系数候选集共用组条件。g.province 是招生省份，不是院校所在地。
     // 批次在 Java 侧解析成等值候选集，SQL 保持 batch = ANY(...) 以利用索引。
+    // 科类与选科匹配是两个独立的条件。学科评估按院校匹配，不与招生专业明细关联。
     String APP_GROUP_BASE_WHERE = """
             WHERE g.province = #{criteria.province}
               AND g.batch = ANY(#{criteria.batchAliases}::text[])
               AND g.year BETWEEN #{criteria.startYear} AND #{criteria.endYear}
               AND g.is_deleted = FALSE
+            <if test='criteria.subjectCategoryFilter'>
+              AND g.subject_type = ANY(#{criteria.subjectCategories,typeHandler=com.haifeng.common.config.StringListTypeHandler})
+            </if>
+            <if test='criteria.evaluationGrades != null and !criteria.evaluationGrades.isEmpty()'>
+              AND EXISTS (
+                SELECT 1 FROM t_subject_evaluation e
+                JOIN t_universities evaluated_university ON evaluated_university.id = e.university_id
+                                                        AND evaluated_university.status = 1
+                WHERE e.university_id = g.university_id
+                  AND e.status = 1
+                  AND e.evaluation_round = #{criteria.evaluationRound}
+                  AND e.evaluation_grade IN
+                  <foreach collection='criteria.evaluationGrades' item='grade' open='(' separator=',' close=')'>
+                    #{grade}
+                  </foreach>
+              )
+            </if>
             <if test='criteria.universityName != null and criteria.universityName != ""'>
               AND g.university_name LIKE '%' || #{criteria.universityName} || '%'
             </if>
@@ -178,15 +259,7 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             <if test='criteria.enrollmentCode != null and criteria.enrollmentCode != ""'>
               AND g.enrollment_code LIKE '%' || #{criteria.enrollmentCode} || '%'
             </if>
-            <if test='criteria.subjectFilter'>
-              AND CASE
-                WHEN g.subjects IS NULL OR g.subjects = '{}' THEN TRUE
-                WHEN g.subjects IN (ARRAY['文科'], ARRAY['理科']) THEN #{criteria.userSubjects}::text[] @&gt; g.subjects
-                WHEN g.requirement_type = '不限' THEN TRUE
-                WHEN g.requirement_type IN ('2选1', '3选1') THEN g.subjects &amp;&amp; #{criteria.userSubjects}::text[]
-                WHEN g.requirement_type IN ('必选1', '必选2', '必选3') THEN #{criteria.userSubjects}::text[] @&gt; g.subjects
-                ELSE FALSE END
-            </if>
+            """ + APP_GROUP_SUBJECT_MATCH + """
             <if test='criteria.locationFilter'>
               AND <foreach collection='criteria.locations' item='location' open='(' separator=' OR ' close=')'>
                 (u.province_name = #{location.provinceName}
@@ -216,11 +289,11 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             """;
 
     String APP_GROUP_WHERE = APP_GROUP_BASE_WHERE + """
-            <if test='criteria.catalogMajorFilter'>
+            <if test='criteria.admissionDetailFilter'>
               AND EXISTS (
                 SELECT 1 FROM t_admission_major_score m
-                WHERE m.group_id = g.id AND m.is_deleted = FALSE
-                """ + APP_CATALOG_MAJOR_MATCH + """
+                WHERE m.group_id = g.id
+                """ + APP_DETAIL_MATCH + """
               )
             </if>
             """;
@@ -229,9 +302,9 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     String APP_GROUP_ORDER = """
             ORDER BY
               <choose>
-                <when test='criteria.sort == null'>g.admission_count DESC NULLS LAST,</when>
-                <when test='criteria.sort.name() == "ADMISSION_COUNT_ASC"'>g.admission_count ASC NULLS LAST,</when>
-                <when test='criteria.sort.name() == "ADMISSION_COUNT_DESC"'>g.admission_count DESC NULLS LAST,</when>
+                <when test='criteria.sort == null'>g.enrollment_count DESC NULLS LAST,</when>
+                <when test='criteria.sort.enrollmentCountAscending'>g.enrollment_count ASC NULLS LAST,</when>
+                <when test='criteria.sort.enrollmentCountDescending'>g.enrollment_count DESC NULLS LAST,</when>
                 <when test='criteria.sort.name() == "RECOMMENDATION_RATE_ASC"'>u.recommendation_rate ASC NULLS LAST,</when>
                 <when test='criteria.sort.name() == "RECOMMENDATION_RATE_DESC"'>u.recommendation_rate DESC NULLS LAST,</when>
               </choose>

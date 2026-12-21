@@ -32,6 +32,14 @@ public class ProvinceReformService {
     /** 字典缓存 TTL：改革年份属静态数据，只用 TTL 兜底（admin 改完最迟 5 分钟生效） */
     private static final long CACHE_TTL_MILLIS = 5 * 60 * 1000L;
 
+    /** 未配置满分时的默认值（全国卷 750） */
+    public static final short DEFAULT_TOTAL_SCORE = 750;
+    /** 3+3 默认选考科目池（六选三） */
+    public static final List<String> DEFAULT_SUBJECT_POOL = List.of("物理", "化学", "生物", "政治", "历史", "地理");
+    /** 科目池允许出现的全部科目（浙江七选三多一门技术），与 V95 的 chk_pr_subject_pool 一致 */
+    public static final List<String> ALL_ELECTIVE_SUBJECTS =
+            List.of("物理", "化学", "生物", "政治", "历史", "地理", "技术");
+
     private final ProvinceReformMapper provinceReformMapper;
 
     private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
@@ -118,6 +126,44 @@ public class ProvinceReformService {
         }
 
         return "传统文理";
+    }
+
+    /**
+     * 高考总分满分（海南 900 / 上海 660 / 默认 750）。仅用于输入校验，不参与安全系数计算。
+     */
+    public short getTotalScore(String province) {
+        ProvinceReform latest = latest(province);
+        return latest != null && latest.getTotalScore() != null && latest.getTotalScore() > 0
+                ? latest.getTotalScore() : DEFAULT_TOTAL_SCORE;
+    }
+
+    /**
+     * 单科成绩是否为标准分（海南）。标准分不是原始分，不能做「数学 ≥ 120」这类单科判断。
+     */
+    public boolean isScoreStandardized(String province) {
+        ProvinceReform latest = latest(province);
+        return latest != null && Boolean.TRUE.equals(latest.getScoreStandardized());
+    }
+
+    /**
+     * 3+3 选考科目池：未配置时为默认六科，浙江为七选三（含技术）。
+     */
+    public List<String> getSubjectPool(String province) {
+        ProvinceReform latest = latest(province);
+        List<String> pool = latest == null ? null : latest.getSubjectPool();
+        return pool == null || pool.isEmpty() ? DEFAULT_SUBJECT_POOL : Collections.unmodifiableList(pool);
+    }
+
+    /** 清空本进程缓存（admin 修改改革配置后调用；其它进程仍靠 TTL 兜底） */
+    public void evictCache() {
+        cache.clear();
+    }
+
+    /** 该省最新一条改革记录（列表按改革年份升序） */
+    private ProvinceReform latest(String province) {
+        if (province == null) return null;
+        List<ProvinceReform> reforms = loadByProvince(province);
+        return reforms.isEmpty() ? null : reforms.get(reforms.size() - 1);
     }
 
     /**

@@ -61,6 +61,12 @@ public class MemberGaokaoContextVO {
     /** 地理成绩 */
     private Integer scoreGeography;
 
+    /** 技术成绩（浙江 7 选 3） */
+    private Integer scoreTechnology;
+
+    /** 单科成绩是否为标准分（海南：60–300，非原始分，不能按原始分解读） */
+    private Boolean scoreStandardized;
+
     // ========== 可选：身体条件（建议性参考） ==========
 
     /** 是否色盲 */

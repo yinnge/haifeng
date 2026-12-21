@@ -1,7 +1,6 @@
 package com.haifeng.app.service.impl.algorithm.admission;
 
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
-import com.haifeng.common.config.AdmissionYearProperties;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.mapper.algorithm.MemberGaokaoMapper;
 import com.haifeng.common.service.algorithm.ProvinceReformService;
@@ -31,12 +30,11 @@ public class GuestArchiveResolver {
 
     private final MemberGaokaoMapper memberGaokaoMapper;
     private final ProvinceReformService provinceReformService;
-    private final AdmissionYearProperties admissionYearProperties;
 
     /**
      * @return 可用于算法计算的高考档案；无服务端档案且请求未携带完整游客档案时返回 null
      */
-    public MemberGaokao resolve(GuestArchiveQueryDTO dto) {
+    public MemberGaokao resolve(GuestArchiveQueryDTO dto, short unifiedYear) {
         Long memberId = SecurityUtil.getCurrentMemberId();
         MemberGaokao archive = null;
         if (memberId != null) {
@@ -48,23 +46,19 @@ public class GuestArchiveResolver {
             }
         }
         if (archive == null) {
-            archive = buildFromRequest(dto);
+            return buildFromRequest(dto, unifiedYear);
         }
-        if (archive == null) {
-            return null;
-        }
-        // 统一年份：专业组查询窗口与安全系数算法一律以配置常量为基准，
-        // 忽略档案里可能残留的旧年份（用户不再选择高考年份）。
-        archive.setGaokaoYear(admissionYearProperties.getUnifiedYear());
+        // 查询使用本次配置快照的年份，不回写已有档案。
+        archive.setGaokaoYear(unifiedYear);
         return archive;
     }
 
     /**
      * 用请求参数组装临时档案。省份 / 分数是安全系数计算的必需项，
      * 缺任一项视为「未建档」返回 null（前端会引导去填写档案）。
-     * 高考年份不再由前端传入，统一用服务端常量（见 resolve 出口覆盖）。
+     * 高考年份不再由前端传入，统一用本次服务端配置快照。
      */
-    private MemberGaokao buildFromRequest(GuestArchiveQueryDTO dto) {
+    private MemberGaokao buildFromRequest(GuestArchiveQueryDTO dto, short unifiedYear) {
         if (dto == null
                 || !StringUtils.hasText(dto.getGaokaoProvince())
                 || dto.getScore() == null) {
@@ -72,7 +66,7 @@ public class GuestArchiveResolver {
         }
 
         MemberGaokao guest = MemberGaokao.builder()
-                .gaokaoYear(admissionYearProperties.getUnifiedYear())
+                .gaokaoYear(unifiedYear)
                 .gaokaoProvince(dto.getGaokaoProvince())
                 .score(dto.getScore())
                 .rank(dto.getRank())
@@ -90,10 +84,10 @@ public class GuestArchiveResolver {
         // 改革模式不入参：由省份 + 统一年份在服务端推导，避免前端与 DB 口径不一致
         try {
             guest.setReformModel(
-                    provinceReformService.getReformModel(dto.getGaokaoProvince(), admissionYearProperties.getUnifiedYear()));
+                    provinceReformService.getReformModel(dto.getGaokaoProvince(), unifiedYear));
         } catch (Exception e) {
             log.warn("游客档案改革模式推导失败: province={}, year={}",
-                    dto.getGaokaoProvince(), admissionYearProperties.getUnifiedYear(), e);
+                    dto.getGaokaoProvince(), unifiedYear, e);
         }
         return guest;
     }

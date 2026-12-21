@@ -26,7 +26,11 @@ import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -104,6 +108,19 @@ class ScoreBasedCalculatorTest {
                 .avgRank(avgRank)
                 .maxRank(maxRank)
                 .build();
+    }
+
+    @Test
+    @DisplayName("批次线按科类查询：3+1+2 首选历史 → 历史类（档案原值『历史』在线表中查不到）")
+    void batchLineLookupUsesSubjectCategoryNotRawFirstSubject() {
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
+        MemberGaokao archive = gaokao();
+        archive.setReformModel("3+1+2");
+
+        calculator.calculate(archive, List.of(history(USER_YEAR - 1, 20000, null, null)), null, null, BATCH);
+
+        verify(batchLineResolver, atLeastOnce()).resolve(eq("山西"), eq("历史类"), eq(BATCH), anyInt());
+        verify(batchLineResolver, never()).resolve(anyString(), eq("历史"), anyString(), anyInt());
     }
 
     @Test

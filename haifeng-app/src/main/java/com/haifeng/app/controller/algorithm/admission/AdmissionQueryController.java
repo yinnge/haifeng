@@ -5,9 +5,12 @@ import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
+import com.haifeng.app.vo.algorithm.admission.AdmissionConstraintOptionVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorSearchPageVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectEvaluationOptionsVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectFilterOptionsVO;
 import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 import com.haifeng.common.annotation.RequireLogin;
 import com.haifeng.common.response.R;
@@ -64,6 +67,24 @@ public class AdmissionQueryController {
     @GetMapping("/major/search/page")
     public R<IPage<AdmissionMajorSearchPageVO>> searchMajors(@Valid AdmissionGroupQueryDTO dto) {
         return R.ok(admissionQueryService.searchMajors(dto));
+    }
+
+    /** 档案决定手动必选科目；游客与分页接口采用相同的档案参数。 */
+    @GetMapping("/subject-filter-options")
+    public R<AdmissionSubjectFilterOptionsVO> subjectFilterOptions(@Valid GuestArchiveQueryDTO dto) {
+        return R.ok(admissionQueryService.subjectFilterOptions(dto));
+    }
+
+    /** 当前轮次实际存在的院校学科评级，不依赖档案。 */
+    @GetMapping("/subject-evaluation-options")
+    public R<AdmissionSubjectEvaluationOptionsVO> subjectEvaluationOptions() {
+        return R.ok(admissionQueryService.subjectEvaluationOptions());
+    }
+
+    /** 只返回有效招生明细中已使用的启用约束，不依赖档案。 */
+    @GetMapping("/constraint-filter-options")
+    public R<List<AdmissionConstraintOptionVO>> constraintFilterOptions() {
+        return R.ok(admissionQueryService.constraintFilterOptions());
     }
 
     /**

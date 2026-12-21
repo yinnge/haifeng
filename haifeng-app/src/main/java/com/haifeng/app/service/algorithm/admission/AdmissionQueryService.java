@@ -4,9 +4,12 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionConstraintOptionVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorSearchPageVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectEvaluationOptionsVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectFilterOptionsVO;
 import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 
 import java.util.List;
@@ -25,6 +28,12 @@ public interface AdmissionQueryService {
 
     /** 专业优先：跨专业组按招生明细分页。 */
     IPage<AdmissionMajorSearchPageVO> searchMajors(AdmissionGroupQueryDTO dto);
+
+    AdmissionSubjectFilterOptionsVO subjectFilterOptions(GuestArchiveQueryDTO dto);
+
+    AdmissionSubjectEvaluationOptionsVO subjectEvaluationOptions();
+
+    List<AdmissionConstraintOptionVO> constraintFilterOptions();
 
     /**
      * 批量校验专业组是否仍存在于目录，返回仍有效的组 id 列表。

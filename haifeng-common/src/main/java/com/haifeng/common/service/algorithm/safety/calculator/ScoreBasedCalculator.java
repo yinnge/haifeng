@@ -8,6 +8,7 @@ import com.haifeng.common.service.algorithm.ProvinceReformService;
 import com.haifeng.common.service.algorithm.config.GaokaoConfigCache;
 import com.haifeng.common.service.algorithm.safety.BatchLineResolver;
 import com.haifeng.common.service.algorithm.safety.dto.BaseScoreResult;
+import com.haifeng.common.util.SubjectCategoryUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -152,7 +153,8 @@ public class ScoreBasedCalculator {
 
         int currentYear = gaokao.getGaokaoYear();
         String province = gaokao.getGaokaoProvince();
-        String subjectType = gaokao.getSubjectType();
+        // 批次线表按科类存储（物理类/历史类/文科/理科/不分文理），不能直接用首选科目原值
+        String subjectType = SubjectCategoryUtil.resolve(gaokao);
 
         // ==================== 1. 解析"用户侧"批次线（不暴露年份） ====================
         int userLineYear = resolveUserLineYear(gaokao, currentYear);

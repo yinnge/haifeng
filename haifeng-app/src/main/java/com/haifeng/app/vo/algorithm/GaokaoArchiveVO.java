@@ -45,6 +45,8 @@ public class GaokaoArchiveVO {
     private Integer scorePolitics;
     private Integer scoreHistory;
     private Integer scoreGeography;
+    /** 技术分数（浙江 7 选 3） */
+    private Integer scoreTechnology;
 
     // ========== 外语语种 ==========
     private String foreignLanguage;

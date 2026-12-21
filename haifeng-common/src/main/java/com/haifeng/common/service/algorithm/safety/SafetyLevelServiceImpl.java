@@ -13,6 +13,7 @@ import com.haifeng.common.service.algorithm.safety.dto.ConstraintWeightResult;
 import com.haifeng.common.service.algorithm.safety.dto.SafetyBatchContext;
 import com.haifeng.common.service.algorithm.safety.dto.SafetyCalcContext;
 import com.haifeng.common.service.algorithm.safety.dto.SafetyCalcResult;
+import com.haifeng.common.util.SubjectCategoryUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -42,16 +43,7 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
     @Override
     public SafetyBatchContext buildBatchContext(MemberGaokao gaokao, List<String> userConstraints) {
         // 1. 同分密度（与单条路径相同的查询条件）
-        BigDecimal density = null;
-        if (gaokao.getScore() != null && gaokao.getGaokaoProvince() != null
-                && gaokao.getSubjectType() != null && gaokao.getGaokaoYear() != null) {
-            density = scoreRankMapper.selectDensity(
-                    gaokao.getGaokaoProvince(),
-                    gaokao.getGaokaoYear(),
-                    gaokao.getSubjectType(),
-                    gaokao.getScore()
-            );
-        }
+        BigDecimal density = queryDensity(gaokao);
 
         // 2. 省配置
         ProvinceConfig provinceConfig = gaokao.getGaokaoProvince() != null
@@ -100,16 +92,7 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
         }
 
         // 3. 查询同分密度
-        BigDecimal density = null;
-        if (gaokao.getScore() != null && gaokao.getGaokaoProvince() != null
-                && gaokao.getSubjectType() != null && gaokao.getGaokaoYear() != null) {
-            density = scoreRankMapper.selectDensity(
-                    gaokao.getGaokaoProvince(),
-                    gaokao.getGaokaoYear(),
-                    gaokao.getSubjectType(),
-                    gaokao.getScore()
-            );
-        }
+        BigDecimal density = queryDensity(gaokao);
 
         // 4. 查询省份配置
         ProvinceConfig provinceConfig = null;
@@ -256,6 +239,20 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
                 .levelShort(levelShort)
                 .safetyDescription(description)
                 .build();
+    }
+
+    /**
+     * 同分密度。位次表按科类（物理类/历史类/文科/理科/不分文理）存储，
+     * 档案存的是首选科目原值，必须先转换科类，否则 3+1+2、3+3 考生永远查不到。
+     */
+    private BigDecimal queryDensity(MemberGaokao gaokao) {
+        String category = SubjectCategoryUtil.resolve(gaokao);
+        if (gaokao.getScore() == null || gaokao.getGaokaoProvince() == null
+                || category == null || gaokao.getGaokaoYear() == null) {
+            return null;
+        }
+        return scoreRankMapper.selectDensity(
+                gaokao.getGaokaoProvince(), gaokao.getGaokaoYear(), category, gaokao.getScore());
     }
 
     /**

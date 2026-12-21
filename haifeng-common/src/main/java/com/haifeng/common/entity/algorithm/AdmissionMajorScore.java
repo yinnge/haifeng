@@ -33,9 +33,14 @@ public class AdmissionMajorScore {
 
     private String duration;
 
-    private String tuition;
+    /** 学费（人民币元/年）；null 表示未知，0 表示免学费。 */
+    private Integer tuition;
 
     private String description;
+
+    /** 大类/试验班包含的真实专业名；元素须精确等于 t_major.major_name，见 V90。 */
+    @TableField(typeHandler = StringListTypeHandler.class)
+    private List<String> extraMajorNames;
 
     @TableField(typeHandler = JsonbTypeHandler.class)
     private Object history;

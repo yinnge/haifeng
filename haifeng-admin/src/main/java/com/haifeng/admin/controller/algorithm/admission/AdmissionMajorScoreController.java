@@ -1,6 +1,7 @@
 package com.haifeng.admin.controller.algorithm.admission;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.haifeng.admin.dto.algorithm.admission.AdmissionMajorScoreAddDTO;
 import com.haifeng.admin.dto.algorithm.admission.AdmissionMajorScoreQueryDTO;
 import com.haifeng.admin.service.algorithm.admission.AdmissionMajorScoreService;
@@ -13,6 +14,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -76,5 +79,16 @@ public class AdmissionMajorScoreController {
     public R<Void> batchHardDelete(@Valid @RequestBody @NotEmpty(message = "ids不能为空") @Size(max = 100) List<Integer> ids) {
         admissionMajorScoreService.batchHardDelete(ids);
         return R.ok();
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public R<Void> handleInvalidRequestBody(HttpMessageNotReadableException e) {
+        if (e.getCause() instanceof JsonMappingException mappingException
+                && !mappingException.getPath().isEmpty()
+                && "tuition".equals(mappingException.getPath().get(0).getFieldName())) {
+            return R.fail(400, AdmissionMajorScoreAddDTO.TUITION_RANGE_MESSAGE);
+        }
+        return R.fail(400, "请求体格式错误");
     }
 }

@@ -149,7 +149,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/app/university/filter-options",
                                 "/api/v1/app/major/options",
-                                "/api/v1/app/admission/major/search/page").permitAll()
+                                "/api/v1/app/admission/major/search/page",
+                                "/api/v1/app/admission/subject-filter-options",
+                                "/api/v1/app/admission/constraint-filter-options",
+                                "/api/v1/app/admission/subject-evaluation-options").permitAll()
                         .anyRequest().authenticated()
                 )
                 // 异常处理

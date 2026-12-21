@@ -22,9 +22,10 @@ public class GaokaoArchiveSaveDTO {
     @Size(max = 30, message = "高考省份最多30个字符")
     private String gaokaoProvince;
 
+    /** 高考总分：注解只做兜底，按省份满分（海南 900 / 上海 660 / 默认 750）在 service 校验 */
     @NotNull(message = "高考总分不能为空")
     @Min(value = 0, message = "高考总分不能小于0")
-    @Max(value = 750, message = "高考总分不能大于750")
+    @Max(value = 1000, message = "高考总分不合法")
     private Integer score;
 
     @NotNull(message = "位次不能为空")
@@ -58,46 +59,53 @@ public class GaokaoArchiveSaveDTO {
 
     @NotNull(message = "批次省控线不能为空")
     @Min(value = 0, message = "批次省控线不能小于0")
-    @Max(value = 750, message = "批次省控线不能大于750")
+    @Max(value = 1000, message = "批次省控线不合法")
     private Integer batchLineScore;
 
     // ========== 可选字段：各科成绩 ==========
+    // 注解只做宽松兜底（海南单科标准分最高 300）；按省份的精确范围在 GaokaoArchiveServiceImpl.validateScores 校验：
+    // 普通省份语数外 0-150、选考 0-100；标准分省份（海南）单科 60-300。
 
     @Min(value = 0, message = "语文成绩不能小于0")
-    @Max(value = 150, message = "语文成绩不能大于150")
+    @Max(value = 300, message = "语文成绩不能大于300")
     private Integer scoreChinese;
 
     @Min(value = 0, message = "数学成绩不能小于0")
-    @Max(value = 150, message = "数学成绩不能大于150")
+    @Max(value = 300, message = "数学成绩不能大于300")
     private Integer scoreMath;
 
     @Min(value = 0, message = "外语成绩不能小于0")
-    @Max(value = 150, message = "外语成绩不能大于150")
+    @Max(value = 300, message = "外语成绩不能大于300")
     private Integer scoreEnglish;
 
     @Min(value = 0, message = "物理分数不能小于0")
-    @Max(value = 100, message = "物理分数不能大于100")
+    @Max(value = 300, message = "物理分数不能大于300")
     private Integer scorePhysics;
 
     @Min(value = 0, message = "化学分数不能小于0")
-    @Max(value = 100, message = "化学分数不能大于100")
+    @Max(value = 300, message = "化学分数不能大于300")
     private Integer scoreChemistry;
 
     @Min(value = 0, message = "生物分数不能小于0")
-    @Max(value = 100, message = "生物分数不能大于100")
+    @Max(value = 300, message = "生物分数不能大于300")
     private Integer scoreBiology;
 
     @Min(value = 0, message = "政治分数不能小于0")
-    @Max(value = 100, message = "政治分数不能大于100")
+    @Max(value = 300, message = "政治分数不能大于300")
     private Integer scorePolitics;
 
     @Min(value = 0, message = "历史分数不能小于0")
-    @Max(value = 100, message = "历史分数不能大于100")
+    @Max(value = 300, message = "历史分数不能大于300")
     private Integer scoreHistory;
 
     @Min(value = 0, message = "地理分数不能小于0")
-    @Max(value = 100, message = "地理分数不能大于100")
+    @Max(value = 300, message = "地理分数不能大于300")
     private Integer scoreGeography;
+
+    /** 技术分数（浙江 7 选 3） */
+    @Min(value = 0, message = "技术分数不能小于0")
+    @Max(value = 300, message = "技术分数不能大于300")
+    private Integer scoreTechnology;
 
     // ========== 可选字段：外语语种 ==========
 

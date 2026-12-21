@@ -34,6 +34,7 @@ public class ConstraintDictServiceImpl implements ConstraintDictService {
             "subject_type",
             "score_chinese", "score_math", "score_english",
             "score_physics", "score_chemistry", "score_biology", "score_politics", "score_history", "score_geography",
+            "score_technology",
             "is_color_blind", "is_color_weak", "vision_left", "vision_right", "has_smell_disorder",
             "height_cm", "weight_kg", "is_left_handed", "has_tattoo", "has_scar", "has_stutter",
             "is_fresh_graduate", "political_status", "household_type", "is_poverty_county",

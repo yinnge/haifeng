@@ -34,6 +34,11 @@ public class AdmissionGroup {
 
     private String batch;
 
+    /**
+     * 科类（物理类/历史类/文科/理科/不分文理），按首选科目编制；艺体不分首选科目时为不分文理
+     */
+    private String subjectType;
+
     private String enrollmentCode;
 
     private String groupCode;
@@ -52,6 +57,10 @@ public class AdmissionGroup {
     private Integer categoryCount;
 
     private Integer admissionCount;
+
+    /** 同来源年份全组计划招生人数，由数据库按有效明细汇总。 */
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Long enrollmentCount;
 
     private Integer minScore;
 

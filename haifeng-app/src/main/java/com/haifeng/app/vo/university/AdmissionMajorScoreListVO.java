@@ -22,7 +22,8 @@ public class AdmissionMajorScoreListVO implements Serializable {
     private String majorName;
     private String educationLevel;
     private String duration;
-    private String tuition;
+    /** 年学费（元/年），null 表示未知。 */
+    private Integer tuition;
     private String description;
     private List<Map<String, Object>> history;
     private List<String> constraints;
