@@ -9,11 +9,7 @@ spring:
 server:
   port: ${APP_PORT:18080}
 
-# 专业组/录取数据统一年份：全表 t_admission_group.year 与档案年份共用此常量。
-# 改年份时须同步刷库（见迁移 SQL）并把新一年分数导入到已有组 history。
 haifeng:
-  admission:
-    unified-year: ${ADMISSION_UNIFIED_YEAR:2026}
   # 安全系数"档位筛选"冷计算的并行度。0 = 全自动（线程数 = CPU 核数，上限 8；
   # 同时只允许 1 个请求并行计算），升配机器后重启即生效，无需改这里。
   # 需要手工压一下/放开时可以设固定值：

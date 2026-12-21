@@ -27,4 +27,13 @@ public interface SubjectEvaluationMapper extends BaseMapper<SubjectEvaluation> {
             "WHERE university_id = #{universityId} AND status = 1 " +
             "GROUP BY evaluation_grade")
     List<Map<String, Object>> countByGrade(@Param("universityId") Long universityId);
+
+    /** 招生筛选仅展示当前轮次中已发布院校的实际有效等级，排序由调用方处理。 */
+    @Select("""
+            SELECT DISTINCT e.evaluation_grade
+            FROM t_subject_evaluation e
+            JOIN t_universities u ON u.id = e.university_id AND u.status = 1
+            WHERE e.evaluation_round = #{evaluationRound} AND e.status = 1
+            """)
+    List<String> selectAdmissionGrades(@Param("evaluationRound") String evaluationRound);
 }

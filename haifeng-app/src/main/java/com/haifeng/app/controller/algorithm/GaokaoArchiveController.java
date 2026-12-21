@@ -70,7 +70,7 @@ public class GaokaoArchiveController {
             @RequestParam @NotBlank(message = "科类不能为空") String subjectType,
             @RequestParam @NotNull(message = "分数不能为空")
             @Min(value = 0, message = "分数不能小于0")
-            @Max(value = 750, message = "分数不能大于750") Integer score) {
+            @Max(value = 1000, message = "分数不合法") Integer score) {
         return R.ok(gaokaoArchiveService.getRank(province, year, subjectType, score));
     }
 

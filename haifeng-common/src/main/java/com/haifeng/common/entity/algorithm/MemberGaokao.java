@@ -143,6 +143,12 @@ public class MemberGaokao {
     @TableField("score_geography")
     private Integer scoreGeography;
 
+    /**
+     * 技术分数（浙江 7 选 3）
+     */
+    @TableField("score_technology")
+    private Integer scoreTechnology;
+
     // ========== 五、外语语种 ==========
 
     /**

@@ -1,18 +1,34 @@
 package com.haifeng.admin.vo.algorithm.config;
 
-import lombok.Data;
-
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import lombok.Data;
+
+import java.time.OffsetDateTime;
 
 @Data
-public class BatchScoreLineListVO {
+public class ScoreLineDetailVO {
+
     @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
+
     private String province;
+
     private Short year;
+
     private String subjectType;
-    private String batch;
-    private Integer scoreLine;
+
+    private String lineType;
+
+    private Integer score;
+
+    private Integer rankLine;
+
+    private String caliber;
+
     private Boolean isDeleted;
+
+    private OffsetDateTime createdAt;
+
+    private OffsetDateTime updatedAt;
 }

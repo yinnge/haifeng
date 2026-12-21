@@ -174,6 +174,7 @@ public class MajorServiceImpl implements MajorService {
                 // t_major
                 .majorName(major.getMajorName())
                 .majorCode(major.getMajorCode())
+                .majorType(major.getMajorType())
                 .disciplineName(major.getDisciplineName())
                 .majorCategory(major.getMajorCategory())
                 .parentCategory(major.getParentCategory())
@@ -345,6 +346,7 @@ public class MajorServiceImpl implements MajorService {
                 .id(e.getId())
                 .majorCode(e.getMajorCode())
                 .majorName(e.getMajorName())
+                .majorType(e.getMajorType())
                 .disciplineName(e.getDisciplineName())
                 .majorCategory(e.getMajorCategory())
                 .parentCategory(e.getParentCategory())

@@ -26,6 +26,13 @@ public class AdmissionImportDTO {
     @ExcelProperty("批次")
     private String batch;
 
+    /**
+     * 科类：物理类/历史类/文科/理科/不分文理（按首选科目编制；艺体不分首选科目时填不分文理）。
+     * 必填，且须符合该省该分数年份的改革模式。
+     */
+    @ExcelProperty("科类")
+    private String subjectType;
+
     @ExcelProperty("省招代码")
     private String enrollmentCode;
 
@@ -57,17 +64,33 @@ public class AdmissionImportDTO {
     @ExcelProperty("学制")
     private String duration;
 
-    @ExcelProperty("学费")
-    private String tuition;
+    /**
+     * 学费（人民币元/年），可空；仅接受 0 到 2147483647 的整数数值或纯数字文本。
+     * 0 表示免学费；不接受单位、千位分隔符或小数文本。
+     */
+    @ExcelProperty(value = "学费", converter = AdmissionTuitionExcelConverter.class)
+    private Integer tuition;
 
     @ExcelProperty("专业简介")
     private String majorDescription;
+
+    /**
+     * 二级专业：招生大类/试验班包含的真实专业名，中英文逗号分隔。
+     * 每个元素必须精确等于 t_major.major_name（导入时白名单校验，幻觉名丢弃并告警）。
+     * 列可缺省；仅在库中 extra_major_names 为空时补齐，不覆盖已有值。
+     */
+    @ExcelProperty("二级专业")
+    private String secondaryMajors;
 
     @ExcelProperty("报考限制条件")
     private String constraintsStr;
 
     @ExcelProperty(value = "录取人数", converter = ExcelIntegerConverter.class)
     private Integer admissionCount;
+
+    /** 招生人数（计划招生）：与录取人数对称，每年一条写入明细 history，暂无数据时可缺省。 */
+    @ExcelProperty(value = "招生人数", converter = ExcelIntegerConverter.class)
+    private Integer enrollmentCount;
 
     @ExcelProperty(value = "最低分", converter = ExcelIntegerConverter.class)
     private Integer minScore;

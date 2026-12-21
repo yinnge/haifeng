@@ -19,5 +19,6 @@ public record AdmissionMajorSearchPageVO(
         Short sourceYear,
         boolean historicalReference,
         Integer admissionCount,
+        Integer enrollmentCount,
         BigDecimal recommendationRate) {
 }

@@ -107,6 +107,44 @@ public interface AdmissionMajorScoreMapper extends BaseMapper<AdmissionMajorScor
                       @Param("newEntry") Object newEntry);
 
     /**
+     * 锁定当前明细后，仅补齐指定年份第一条历史记录中缺失或为 JSON null 的计划人数。
+     * 返回 0 表示该记录已变化或已有计划人数，由导入事务按冲突处理。
+     */
+    @Update("""
+            WITH locked AS (
+                SELECT id, history
+                FROM t_admission_major_score
+                WHERE id = #{id} AND group_id = #{groupId} AND major_code = #{majorCode}
+                  AND is_deleted = FALSE
+                FOR NO KEY UPDATE
+            )
+            UPDATE t_admission_major_score AS score
+            SET history = jsonb_set(locked.history,
+                    ARRAY[CAST(target.position - 1 AS text), 'enrollmentCount'],
+                    to_jsonb(CAST(#{enrollmentCount} AS integer))),
+                updated_at = NOW()
+            FROM locked
+            CROSS JOIN LATERAL (
+                SELECT h.entry, h.position
+                FROM jsonb_array_elements(
+                    CASE WHEN jsonb_typeof(locked.history) = 'array' THEN locked.history ELSE '[]'::jsonb END
+                ) WITH ORDINALITY AS h(entry, position)
+                WHERE CASE WHEN btrim(h.entry ->> 'year') ~ '^[+-]?[0-9]+$'
+                                AND pg_input_is_valid(h.entry ->> 'year', 'integer')
+                           THEN CAST(h.entry ->> 'year' AS integer) = #{year} ELSE FALSE END
+                ORDER BY h.position
+                LIMIT 1
+            ) AS target
+            WHERE score.id = locked.id
+              AND COALESCE(target.entry -> 'enrollmentCount', 'null'::jsonb) = 'null'::jsonb
+            """)
+    int fillMissingEnrollmentCount(@Param("id") Integer id,
+                                   @Param("groupId") Integer groupId,
+                                   @Param("majorCode") String majorCode,
+                                   @Param("year") Integer year,
+                                   @Param("enrollmentCount") Integer enrollmentCount);
+
+    /**
      * 设置 history jsonb（全量覆盖）
      */
     @Update("UPDATE t_admission_major_score SET history = #{history,typeHandler=com.haifeng.common.config.JsonbTypeHandler}, updated_at = NOW() WHERE id = #{id}")

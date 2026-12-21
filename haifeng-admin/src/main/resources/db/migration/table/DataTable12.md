@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS t_province_reform (
     province        VARCHAR(20)     NOT NULL UNIQUE,    -- 省份
     reform_year     SMALLINT,                           -- 新高考首届高考年份（NULL=尚未改革）
     reform_model    VARCHAR(20),                        -- 改革模式（3+1+2 / 3+3 / 传统文理）
+    total_score     SMALLINT  NOT NULL DEFAULT 750,     -- 高考总分满分（海南900/上海660），V95，仅用于输入校验
+    score_standardized BOOLEAN NOT NULL DEFAULT FALSE,  -- 单科为标准分（海南：60-300），V95，单科约束不触发
+    subject_pool    TEXT[],                             -- 3+3 选考科目池，NULL=默认六科；浙江含「技术」，V95
     created_at      TIMESTAMPTZ     DEFAULT NOW()
 );
 

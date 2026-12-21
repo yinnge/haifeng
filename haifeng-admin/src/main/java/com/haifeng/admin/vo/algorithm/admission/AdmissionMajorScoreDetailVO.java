@@ -13,7 +13,8 @@ public class AdmissionMajorScoreDetailVO {
     private String majorName;
     private String educationLevel;
     private String duration;
-    private String tuition;
+    /** 学费（人民币元/年）；null 表示未知，0 表示免学费。 */
+    private Integer tuition;
     private String description;
     private List<Object> history;
     private List<String> constraints;

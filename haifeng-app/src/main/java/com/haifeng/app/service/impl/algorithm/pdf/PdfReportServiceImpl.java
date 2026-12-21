@@ -24,6 +24,7 @@ import com.haifeng.common.config.OssProperties;
 import com.haifeng.common.config.PdfPreviewConfig;
 import com.haifeng.common.response.ResultCode;
 import com.haifeng.common.service.ai.AiQuotaService;
+import com.haifeng.common.service.algorithm.ProvinceReformService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.codec.digest.HmacAlgorithms;
@@ -42,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -87,6 +89,7 @@ public class PdfReportServiceImpl implements PdfReportService {
     private final ObjectMapper objectMapper;
     private final WishPlanMapper wishPlanMapper;
     private final MemberGaokaoMapper memberGaokaoMapper;
+    private final ProvinceReformService provinceReformService;
     private final PdfRenderService pdfRenderService;
     private final ChartService chartService;
     private final ExecutorService pdfMapExecutor;
@@ -100,6 +103,7 @@ public class PdfReportServiceImpl implements PdfReportService {
                                 ObjectMapper objectMapper,
                                 WishPlanMapper wishPlanMapper,
                                 MemberGaokaoMapper memberGaokaoMapper,
+                                ProvinceReformService provinceReformService,
                                 PdfRenderService pdfRenderService,
                                 ChartService chartService,
                                 @Qualifier("pdfMapExecutor") ExecutorService pdfMapExecutor,
@@ -112,6 +116,7 @@ public class PdfReportServiceImpl implements PdfReportService {
         this.objectMapper = objectMapper;
         this.wishPlanMapper = wishPlanMapper;
         this.memberGaokaoMapper = memberGaokaoMapper;
+        this.provinceReformService = provinceReformService;
         this.pdfRenderService = pdfRenderService;
         this.chartService = chartService;
         this.pdfMapExecutor = pdfMapExecutor;
@@ -526,15 +531,7 @@ public class PdfReportServiceImpl implements PdfReportService {
                 if (memberProfile.getSubjectType() != null) memberNode.put("选科", memberProfile.getSubjectType());
 
                 // 可选：各科成绩（仅在有值时添加）
-                if (memberProfile.getScoreChinese() != null) memberNode.put("语文", memberProfile.getScoreChinese());
-                if (memberProfile.getScoreMath() != null) memberNode.put("数学", memberProfile.getScoreMath());
-                if (memberProfile.getScoreEnglish() != null) memberNode.put("英语", memberProfile.getScoreEnglish());
-                if (memberProfile.getScorePhysics() != null) memberNode.put("物理", memberProfile.getScorePhysics());
-                if (memberProfile.getScoreChemistry() != null) memberNode.put("化学", memberProfile.getScoreChemistry());
-                if (memberProfile.getScoreBiology() != null) memberNode.put("生物", memberProfile.getScoreBiology());
-                if (memberProfile.getScorePolitics() != null) memberNode.put("政治", memberProfile.getScorePolitics());
-                if (memberProfile.getScoreHistory() != null) memberNode.put("历史", memberProfile.getScoreHistory());
-                if (memberProfile.getScoreGeography() != null) memberNode.put("地理", memberProfile.getScoreGeography());
+                putSubjectScores(memberNode, memberProfile);
 
                 // 可选：身体条件（建议性参考）
                 StringBuilder physicalInfo = new StringBuilder();
@@ -794,15 +791,7 @@ public class PdfReportServiceImpl implements PdfReportService {
                 if (memberProfile.getSubjectType() != null) memberNode.put("选科", memberProfile.getSubjectType());
 
                 // 各科成绩
-                if (memberProfile.getScoreChinese() != null) memberNode.put("语文", memberProfile.getScoreChinese());
-                if (memberProfile.getScoreMath() != null) memberNode.put("数学", memberProfile.getScoreMath());
-                if (memberProfile.getScoreEnglish() != null) memberNode.put("英语", memberProfile.getScoreEnglish());
-                if (memberProfile.getScorePhysics() != null) memberNode.put("物理", memberProfile.getScorePhysics());
-                if (memberProfile.getScoreChemistry() != null) memberNode.put("化学", memberProfile.getScoreChemistry());
-                if (memberProfile.getScoreBiology() != null) memberNode.put("生物", memberProfile.getScoreBiology());
-                if (memberProfile.getScorePolitics() != null) memberNode.put("政治", memberProfile.getScorePolitics());
-                if (memberProfile.getScoreHistory() != null) memberNode.put("历史", memberProfile.getScoreHistory());
-                if (memberProfile.getScoreGeography() != null) memberNode.put("地理", memberProfile.getScoreGeography());
+                putSubjectScores(memberNode, memberProfile);
 
                 // 身体条件
                 StringBuilder physicalInfo = new StringBuilder();
@@ -1890,6 +1879,37 @@ public class PdfReportServiceImpl implements PdfReportService {
     }
 
     /**
+     * 写入各科成绩（仅有值时）。标准分省份（海南）的单科键名加「(标准分)」并附说明，
+     * 避免 AI 把 60–300 的标准分当成原始分解读（如误判「数学 280 分」）。
+     */
+    private void putSubjectScores(com.fasterxml.jackson.databind.node.ObjectNode memberNode,
+                                  MemberGaokaoContextVO profile) {
+        boolean standardized = Boolean.TRUE.equals(profile.getScoreStandardized());
+        String suffix = standardized ? "(标准分)" : "";
+        Map<String, Integer> scores = new LinkedHashMap<>();
+        scores.put("语文", profile.getScoreChinese());
+        scores.put("数学", profile.getScoreMath());
+        scores.put("英语", profile.getScoreEnglish());
+        scores.put("物理", profile.getScorePhysics());
+        scores.put("化学", profile.getScoreChemistry());
+        scores.put("生物", profile.getScoreBiology());
+        scores.put("政治", profile.getScorePolitics());
+        scores.put("历史", profile.getScoreHistory());
+        scores.put("地理", profile.getScoreGeography());
+        scores.put("技术", profile.getScoreTechnology());
+        boolean any = false;
+        for (Map.Entry<String, Integer> entry : scores.entrySet()) {
+            if (entry.getValue() != null) {
+                memberNode.put(entry.getKey() + suffix, entry.getValue());
+                any = true;
+            }
+        }
+        if (standardized && any) {
+            memberNode.put("单科成绩说明", "该省单科为标准分（60-300），不是原始分，不能按原始分判断单科水平");
+        }
+    }
+
+    /**
      * 从 MemberGaokao 构建 MemberGaokaoContextVO
      * <p>仅提取 AI 分析所需的精简字段，null 值不传给 AI。
      */
@@ -1911,6 +1931,8 @@ public class PdfReportServiceImpl implements PdfReportService {
                 .scorePolitics(gaokao.getScorePolitics())
                 .scoreHistory(gaokao.getScoreHistory())
                 .scoreGeography(gaokao.getScoreGeography())
+                .scoreTechnology(gaokao.getScoreTechnology())
+                .scoreStandardized(provinceReformService.isScoreStandardized(gaokao.getGaokaoProvince()))
                 .isColorBlind(gaokao.getIsColorBlind())
                 .isColorWeak(gaokao.getIsColorWeak())
                 .visionLeft(gaokao.getVisionLeft())

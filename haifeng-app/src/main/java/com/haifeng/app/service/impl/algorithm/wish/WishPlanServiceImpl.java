@@ -40,11 +40,14 @@ import com.haifeng.common.mapper.algorithm.wish.WishPlanMapper;
 import com.haifeng.common.mapper.system.SystemSettingsMapper;
 import com.haifeng.common.mapper.university.UniversityMapper;
 import com.haifeng.common.service.algorithm.ProvinceReformService;
+import com.haifeng.common.service.algorithm.matcher.SubjectMatchResult;
+import com.haifeng.common.service.algorithm.matcher.SubjectMatcher;
 import com.haifeng.common.service.algorithm.matcher.ConstraintMatcherService;
 import com.haifeng.common.service.algorithm.safety.SafetyLevelDictCache;
 import com.haifeng.common.service.algorithm.safety.SafetyLevelService;
 import com.haifeng.common.service.algorithm.safety.dto.SafetyCalcResult;
 import com.haifeng.common.util.SecurityUtil;
+import com.haifeng.common.util.SubjectCategoryUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -88,6 +91,7 @@ public class WishPlanServiceImpl implements WishPlanService {
     private final ScoreRankMapper scoreRankMapper;
     private final ProvinceConfigMapper provinceConfigMapper;
     private final ProvinceReformService provinceReformService;
+    private final SubjectMatcher subjectMatcher;
     private final WishPlanExcelUtil wishPlanExcelUtil;
     private final EnrichmentLoader enrichmentLoader;
     private final TransactionTemplate transactionTemplate;
@@ -186,6 +190,18 @@ public class WishPlanServiceImpl implements WishPlanService {
         AdmissionGroup group = admissionGroupMapper.selectById(dto.getGroupId());
         if (group == null || Boolean.TRUE.equals(group.getIsDeleted())) {
             throw new BusinessException(ResultCode.ADMISSION_GROUP_NOT_FOUND);
+        }
+        // 科类校验：物理类考生不能填历史类专业组（反之亦然），不分文理的组对所有考生开放
+        String userCategory = SubjectCategoryUtil.resolve(gaokao);
+        if (!SubjectCategoryUtil.isVisible(group.getSubjectType(), userCategory)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST,
+                    "该专业组为「" + group.getSubjectType() + "」，与你的科类「" + userCategory + "」不符，不能填报");
+        }
+        // 组内选科要求校验（与列表同口径）：3+3 的「不分文理」只放开科类，不代表选科无要求
+        SubjectMatchResult subjectMatch = subjectMatcher.match(gaokao, group);
+        if (!subjectMatch.isMatch()) {
+            throw new BusinessException(ResultCode.BAD_REQUEST,
+                    "选科要求不符，不能填报：" + subjectMatch.getReason());
         }
 
         // C7. 校验专业是否属于指定的专业组
@@ -350,7 +366,8 @@ public class WishPlanServiceImpl implements WishPlanService {
                             .majorCode(info.major.getMajorCode())
                             .majorName(info.major.getMajorName())
                             .duration(info.major.getDuration())
-                            .tuition(info.major.getTuition())
+                            // 志愿快照及导出保留原来的显示文本，不变更已有接口。
+                            .tuition(info.major.getTuition() == null ? null : info.major.getTuition() + "元/年")
                             .description(info.major.getDescription())
                             .educationLevel(info.major.getEducationLevel())
                             .constraints(info.major.getConstraints())
@@ -1051,18 +1068,17 @@ public class WishPlanServiceImpl implements WishPlanService {
     /**
      * 创建一张全新的志愿表（planId 为空时调用）。
      * 注意：原 getOrCreatePlan 在已有志愿表时"复用最新一张"的旧单表语义，
-     * 与前端多志愿表（VIP 最多 10 张）的"新建志愿表"交互冲突——已在志愿表中的专业
-     * 会误报"以下专业已在志愿表中"。现改为总是新建，受会员数量上限限制。
+     * 与前端"新建志愿表"交互冲突——已在志愿表中的专业会误报"以下专业已在志愿表中"。
+     * 现改为总是新建，且所有会员类型（含 VIP）统一最多 1 张志愿表。
      */
     private WishPlan createPlan(Long memberId, MemberGaokao gaokao, String planName) {
-        // C4. plan 数量限制检查
+        // C4. plan 数量限制检查：所有会员类型统一上限 1（与前端 PlansList.MAX_PLANS 对齐）
         long count = wishPlanMapper.selectCount(
                 new LambdaQueryWrapper<WishPlan>().eq(WishPlan::getMemberId, memberId));
-        String memberType = SecurityUtil.getCurrentMemberType();
-        int maxPlans = getMaxPlans(memberType);
+        int maxPlans = getMaxPlans();
         if (count >= maxPlans) {
             throw new BusinessException(ResultCode.BAD_REQUEST,
-                    "当前会员类型最多允许 " + maxPlans + " 个志愿表");
+                    "最多只能创建 " + maxPlans + " 个志愿表，请先删除原方案后再新建");
         }
 
         // 名称优先使用前端传入值，为空则自动命名
@@ -1085,10 +1101,12 @@ public class WishPlanServiceImpl implements WishPlanService {
         return plan;
     }
 
-    private int getMaxPlans(String memberType) {
-        if ("vip".equals(memberType)) return 20;
-        if ("pro".equals(memberType)) return 10;
-        return 2;
+    /**
+     * 志愿表数量上限：产品调整为所有会员类型（含 VIP）统一最多 1 张。
+     * 保留方法是为了与前端 plans 页上限语义一一对应，后续如需按会员分档只改此处。
+     */
+    private int getMaxPlans() {
+        return 1;
     }
 
     private WishPlanListVO toPlanListVO(WishPlan plan) {
@@ -1191,13 +1209,15 @@ public class WishPlanServiceImpl implements WishPlanService {
     }
 
     private BigDecimal queryDensity(MemberGaokao gaokao) {
+        // 位次表按科类存储，档案存首选科目原值，需先转换
+        String category = SubjectCategoryUtil.resolve(gaokao);
         if (gaokao == null || gaokao.getScore() == null || gaokao.getGaokaoProvince() == null
-                || gaokao.getSubjectType() == null || gaokao.getGaokaoYear() == null) {
+                || category == null || gaokao.getGaokaoYear() == null) {
             return null;
         }
         return scoreRankMapper.selectDensity(
                 gaokao.getGaokaoProvince(), gaokao.getGaokaoYear(),
-                gaokao.getSubjectType(), gaokao.getScore());
+                category, gaokao.getScore());
     }
 
     private ProvinceConfig queryProvinceConfig(MemberGaokao gaokao) {

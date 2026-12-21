@@ -20,6 +20,8 @@ public class MajorDetailVO implements Serializable {
     // ---- 来自 t_major ----
     private String majorName;
     private String majorCode;
+    /** 专业类型：本科 / 专科 / 职业本科 */
+    private String majorType;
     private String disciplineName;
     private String majorCategory;
     private String parentCategory;

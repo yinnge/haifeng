@@ -9,6 +9,8 @@ import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InjectMocks;
@@ -94,6 +96,53 @@ class AdmissionMajorScoreServiceImplTest {
                 .extracting("code")
                 .isEqualTo(400);
         verify(admissionMajorScoreMapper, never()).updateByIdCustom(any(AdmissionMajorScore.class));
+    }
+
+    @Test
+    void addStoresFreeTuitionAndDetailReturnsIt() {
+        AdmissionMajorScoreAddDTO dto = addDTO();
+        dto.setTuition(0);
+        when(admissionGroupMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+
+        admissionMajorScoreService.add(dto);
+
+        verify(admissionMajorScoreMapper).insert(entityCaptor.capture());
+        AdmissionMajorScore stored = entityCaptor.getValue();
+        assertThat(stored.getTuition()).isZero();
+        when(admissionMajorScoreMapper.selectByIdCustom(5)).thenReturn(stored);
+        assertThat(admissionMajorScoreService.detail(5).getTuition()).isZero();
+    }
+
+    @Test
+    void addAndUpdateRejectNegativeTuitionFromNonHttpCallers() {
+        AdmissionMajorScoreAddDTO dto = addDTO();
+        dto.setTuition(-1);
+
+        assertThatThrownBy(() -> admissionMajorScoreService.add(dto))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("学费");
+        assertThatThrownBy(() -> admissionMajorScoreService.update(5, dto))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("学费");
+
+        verify(admissionMajorScoreMapper, never()).insert(any(AdmissionMajorScore.class));
+        verify(admissionMajorScoreMapper, never()).updateByIdCustom(any(AdmissionMajorScore.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"5500, , 5500", "5500, 0, 0", "0, , 0"})
+    void updateKeepsTuitionWhenNullAndAcceptsExplicitZero(int stored, Integer incoming, int result) {
+        AdmissionMajorScore existing = AdmissionMajorScore.builder().id(5).tuition(stored).build();
+        when(admissionMajorScoreMapper.selectByIdCustom(5)).thenReturn(existing);
+        when(admissionGroupMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+        when(admissionMajorScoreMapper.updateByIdCustom(any(AdmissionMajorScore.class))).thenReturn(1);
+        AdmissionMajorScoreAddDTO dto = addDTO();
+        dto.setTuition(incoming);
+
+        admissionMajorScoreService.update(5, dto);
+
+        verify(admissionMajorScoreMapper).updateByIdCustom(entityCaptor.capture());
+        assertThat(entityCaptor.getValue().getTuition()).isEqualTo(result);
     }
 
     private AdmissionMajorScoreAddDTO addDTO() {

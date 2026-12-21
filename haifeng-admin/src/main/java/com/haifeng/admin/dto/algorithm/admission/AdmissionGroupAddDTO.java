@@ -23,6 +23,11 @@ public class AdmissionGroupAddDTO {
     @Size(max = 50, message = "批次不能超过50个字符")
     private String batch;
 
+    /** 科类：物理类/历史类/文科/理科/不分文理（合法性与省份改革模式在 service 校验） */
+    @NotBlank(message = "科类不能为空")
+    @Size(max = 20, message = "科类不能超过20个字符")
+    private String subjectType;
+
     @Size(max = 30, message = "招生代码不能超过30个字符")
     private String enrollmentCode;
 

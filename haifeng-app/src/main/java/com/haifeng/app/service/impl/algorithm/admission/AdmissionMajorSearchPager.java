@@ -64,7 +64,7 @@ class AdmissionMajorSearchPager {
 
         List<RankedMajor> matched = evaluate(candidates, gaokao, range);
         if (sortBySafety) {
-            // 稳定排序：SQL 已排好同值顺序（默认先按明细本年的录取人数排）。
+            // 稳定排序：SQL 已排好同值顺序（默认先比较明细来源年份的计划招生人数）。
             matched.sort(Comparator.comparing(entry -> entry.safety().getSafetyLevel(),
                     AdmissionSafetyRange.order(sort == AdmissionGroupSort.SAFETY_ASC)));
         }
@@ -174,7 +174,7 @@ class AdmissionMajorSearchPager {
                     admissionHistory.majorView(major, ranked.safety(), candidate.getSourceYear()), group.getId(),
                     group.getUniversityId(), group.getUniversityName(), group.getGroupCode(), group.getGroupName(),
                     group.getEnrollmentCode(), candidate.getBatch(), candidate.getSourceYear(),
-                    candidate.getSourceYear() < targetYear, candidate.getAdmissionCount(),
+                    candidate.getSourceYear() < targetYear, candidate.getAdmissionCount(), candidate.getEnrollmentCount(),
                     university == null ? null : university.getRecommendationRate()));
         }
         return records;

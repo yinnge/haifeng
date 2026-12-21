@@ -1,6 +1,7 @@
 package com.haifeng.admin.service.impl.algorithm.admission;
 
 import com.alibaba.excel.EasyExcel;
+import com.alibaba.excel.exception.ExcelDataConvertException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -8,21 +9,26 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.haifeng.admin.dto.algorithm.admission.AdmissionGroupAddDTO;
 import com.haifeng.admin.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.admin.excel.algorithm.admission.AdmissionImportDTO;
+import com.haifeng.admin.excel.algorithm.admission.AdmissionTuitionExcelConverter;
 import com.haifeng.admin.service.algorithm.admission.AdmissionGroupService;
 import com.haifeng.admin.util.UniversityNameResolver;
 import com.haifeng.admin.vo.algorithm.admission.AdmissionGroupDetailVO;
 import com.haifeng.admin.vo.algorithm.admission.AdmissionGroupListVO;
 import com.haifeng.admin.vo.major.ImportResultVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.haifeng.common.config.AdmissionYearProperties;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
+import com.haifeng.common.entity.major.Major;
 import com.haifeng.common.entity.university.University;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
+import com.haifeng.common.mapper.major.MajorMapper;
 import com.haifeng.common.mapper.university.UniversityMapper;
+import com.haifeng.common.service.algorithm.ProvinceReformService;
+import com.haifeng.common.service.algorithm.config.AdmissionGroupConfigService;
+import com.haifeng.common.util.SubjectCategoryUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -48,8 +54,11 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
     private final AdmissionMajorScoreMapper admissionMajorScoreMapper;
     private final UniversityMapper universityMapper;
     private final ConstraintDictMapper constraintDictMapper;
+    private final MajorMapper majorMapper;
     private final PlatformTransactionManager transactionManager;
-    private final AdmissionYearProperties admissionYearProperties;
+    private final AdmissionGroupConfigService admissionGroupConfigService;
+    /** common 端的改革字典查询（带进程内缓存），用于校验科类与省份改革模式一致 */
+    private final ProvinceReformService provinceReformService;
 
     private static final int MAX_ERROR_DISPLAY = 100;
 
@@ -63,6 +72,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 dto.getUniversityName(),
                 dto.getYear(),
                 dto.getProvince(),
+                dto.getSubjectType(),
                 dto.getRequirementType(),
                 dto.getEnrollmentCode(),
                 dto.getGroupCode(),
@@ -88,6 +98,8 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
     public Integer add(AdmissionGroupAddDTO dto) {
         // 通过大学名称查询大学信息（id + cityName）
         University university = getUniversityByName(dto.getUniversityName());
+        String subjectType = validateSubjectType(dto.getSubjectType(), dto.getProvince(), dto.getYear());
+        validateGroupSubjects(dto.getSubjects(), dto.getProvince());
 
         // 检查唯一约束
         Integer existingId = admissionGroupMapper.selectIdByBusinessKey(
@@ -95,16 +107,18 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 dto.getYear(),
                 dto.getProvince(),
                 dto.getBatch(),
+                subjectType,
                 dto.getGroupCode()
         );
         if (existingId != null) {
-            throw new BusinessException(400, "该专业组已存在（相同大学、年份、省份、批次、组代码）");
+            throw new BusinessException(400, "该专业组已存在（相同大学、年份、省份、批次、科类、组代码）");
         }
 
         AdmissionGroup entity = new AdmissionGroup();
         entity.setYear(dto.getYear());
         entity.setProvince(dto.getProvince());
         entity.setBatch(dto.getBatch());
+        entity.setSubjectType(subjectType);
         entity.setEnrollmentCode(dto.getEnrollmentCode());
         entity.setGroupCode(dto.getGroupCode());
         entity.setGroupName(dto.getGroupName());
@@ -132,6 +146,8 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
 
         // 通过大学名称查询大学信息（id + cityName）
         University university = getUniversityByName(dto.getUniversityName());
+        String subjectType = validateSubjectType(dto.getSubjectType(), dto.getProvince(), dto.getYear());
+        validateGroupSubjects(dto.getSubjects(), dto.getProvince());
 
         // 检查唯一约束（排除自己）
         Integer existingId = admissionGroupMapper.selectIdByBusinessKey(
@@ -139,15 +155,17 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 dto.getYear(),
                 dto.getProvince(),
                 dto.getBatch(),
+                subjectType,
                 dto.getGroupCode()
         );
         if (existingId != null && !existingId.equals(id)) {
-            throw new BusinessException(400, "该专业组已存在（相同大学、年份、省份、批次、组代码）");
+            throw new BusinessException(400, "该专业组已存在（相同大学、年份、省份、批次、科类、组代码）");
         }
 
         existing.setYear(dto.getYear());
         existing.setProvince(dto.getProvince());
         existing.setBatch(dto.getBatch());
+        existing.setSubjectType(subjectType);
         existing.setEnrollmentCode(dto.getEnrollmentCode());
         existing.setGroupCode(dto.getGroupCode());
         existing.setGroupName(dto.getGroupName());
@@ -235,12 +253,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             throw new BusinessException(400, "数据校验失败：" + joinErrors(ctx.errors));
         }
 
-        // ==================== 3. 第二轮：全量插入（事务内，校验全过后才执行） ====================
-        // 插入阶段不再做任何跳过/校验，保证"要么全成功，要么全失败"；
-        // 每行写库异常在 doInsert 内带行号收集，统一回滚后抛出。
+        // ==================== 3. 第二轮：事务内写入，校验全过后才执行 ====================
         final OffsetDateTime now = OffsetDateTime.now();
-        int[] counters = new TransactionTemplate(transactionManager).execute(status ->
-                doInsert(ctx.dataList, ctx.universityCache, ctx.existingGroupCache, now, ctx.rowNumMap, status));
+        int[] counters = new TransactionTemplate(transactionManager).execute(status -> doInsert(ctx, now, status));
 
         int total = ctx.dataList.size();
         int updated = counters[1] + counters[3];
@@ -267,7 +282,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
      * 保证校验规则一致，且只读一次文件、只查一次库。
      */
     private ImportValidationContext parseAndValidate(MultipartFile file) {
-        ImportValidationContext ctx = new ImportValidationContext();
+        ImportValidationContext ctx = new ImportValidationContext(admissionGroupConfigService.get());
         // ==================== 0. 文件基础校验 ====================
         if (file == null || file.isEmpty()) {
             throw new BusinessException(400, "请上传Excel文件");
@@ -297,6 +312,13 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                     .sheet()
                     .doReadSync();
         } catch (Exception e) {
+            if (e instanceof ExcelDataConvertException conversion
+                    && conversion.getExcelContentProperty() != null
+                    && conversion.getExcelContentProperty().getConverter() instanceof AdmissionTuitionExcelConverter) {
+                ctx.errors.add("第" + (conversion.getRowIndex() + 1) + "行: "
+                        + AdmissionTuitionExcelConverter.INVALID_MESSAGE);
+                return ctx;
+            }
             log.error("读取Excel文件失败", e);
             throw new BusinessException(400, "读取Excel文件失败: " + e.getMessage());
         }
@@ -312,15 +334,16 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         Map<String, University> universityCache = new HashMap<>();
         // 业务键 -> DB中已存在的专业组（null 也会缓存，表示已查过但不存在）
         Map<String, AdmissionGroup> existingGroupCache = new HashMap<>();
-        // groupId -> DB中已有专业代码集合
-        Map<Integer, Set<String>> existingMajorCodesCache = new HashMap<>();
+        // groupId -> 已有「专业代码 + 分数年份」及计划数状态
+        Map<Integer, Map<String, ExistingMajorYear>> existingMajorYearsCache = new HashMap<>();
         // 业务键 -> Excel内已出现专业代码（Excel内去重）
         Map<String, Set<String>> groupMajorCodes = new HashMap<>();
         Map<AdmissionImportDTO, Integer> rowNumMap = new HashMap<>();
 
         Set<String> validBatches = Set.of("本科批", "提前批", "专科批");
         Set<String> validReqTypes = Set.of("不限", "2选1", "3选1", "必选1", "必选2", "必选3");
-        Set<String> validSubjects = Set.of("物理", "化学", "生物", "历史", "地理", "政治", "文科", "理科");
+        // 选科科目按省份取：省份科目池（浙江含「技术」）+ 传统文科/理科
+        Map<String, Set<String>> validSubjectsByProvince = new HashMap<>();
         Set<String> validEduLevels = Set.of("本科", "专科");
         Set<String> validProvinces = Set.of(
                 "北京", "天津", "河北", "山西", "内蒙古", "辽宁", "吉林", "黑龙江",
@@ -330,11 +353,28 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         );
         // 约束字典中启用中的名称（一次查询，全量行复用；报考限制条件必须命中）
         Set<String> activeConstraintNames = new HashSet<>(constraintDictMapper.selectActiveNames());
+        // 专业库标准名白名单：二级专业列必须精确命中，挡住 AI 幻觉出的假专业名。
+        // 只 trim、不做括号转换：写入值须精确等于 t_major.major_name，否则查组 && 匹配不到。
+        Set<String> validMajorNames = majorMapper.selectList(
+                        new LambdaQueryWrapper<Major>()
+                                .select(Major::getMajorName)
+                                .eq(Major::getStatus, (short) 1))
+                .stream()
+                .map(Major::getMajorName)
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .collect(Collectors.toSet());
 
         for (int i = 0; i < dataList.size(); i++) {
             int rowNum = i + 2;
             AdmissionImportDTO dto = dataList.get(i);
             rowNumMap.put(dto, rowNum);   // 记录原 Excel 行号，供 phase2 写库异常定位
+
+            // 二级专业解析结果单独缓存：DTO 是 rowNumMap 的 key，绝不在其上 set 值（否则 hashCode 变化）
+            List<String> secondaryMajors = resolveSecondaryMajors(dto.getSecondaryMajors(), validMajorNames, rowNum);
+            if (!secondaryMajors.isEmpty()) {
+                ctx.extraMajorNamesCache.put(dto, secondaryMajors);
+            }
 
             // ---- 必填字段 ----
             if (!StringUtils.hasText(dto.getUniversityName())) {
@@ -351,6 +391,10 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             }
             if (!StringUtils.hasText(dto.getBatch())) {
                 errors.add("第" + rowNum + "行: 批次不能为空");
+                continue;
+            }
+            if (!StringUtils.hasText(dto.getSubjectType())) {
+                errors.add("第" + rowNum + "行: 科类不能为空");
                 continue;
             }
             if (!StringUtils.hasText(dto.getGroupCode())) {
@@ -371,6 +415,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             String uniName = dto.getUniversityName().trim();
             String province = dto.getProvince().trim();
             String batch = dto.getBatch().trim();
+            String subjectType = dto.getSubjectType().trim();
             String groupCode = dto.getGroupCode().trim();
             String majorCode = dto.getMajorCode().trim();
             String majorName = dto.getMajorName().trim();
@@ -396,9 +441,6 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             }
             if (dto.getDuration() != null && dto.getDuration().length() > 20) {
                 errors.add("第" + rowNum + "行: 学制长度不能超过20");
-            }
-            if (dto.getTuition() != null && dto.getTuition().length() > 50) {
-                errors.add("第" + rowNum + "行: 学费长度不能超过50");
             }
             if (dto.getGroupDescription() != null && dto.getGroupDescription().length() > 2000) {
                 errors.add("第" + rowNum + "行: 专业组简介长度不能超过2000");
@@ -441,6 +483,18 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 errors.add("第" + rowNum + "行: 批次[" + batch + "]不合法，只允许：本科批/提前批/专科批");
             }
 
+            // ---- 科类枚举 + 与该省该分数年份改革模式一致 ----
+            // 省份/年份本身不合法时只校验枚举，避免按"传统文理"兜底给出误导性提示
+            boolean provinceYearValid = validProvinces.contains(province)
+                    && dto.getScoreYear() >= 2000 && dto.getScoreYear() <= 2100;
+            String categoryError = provinceYearValid
+                    ? subjectTypeError(subjectType, province, dto.getScoreYear())
+                    : (SubjectCategoryUtil.ALL.contains(subjectType) ? null
+                        : "科类[" + subjectType + "]不合法，只允许：物理类/历史类/文科/理科/不分文理");
+            if (categoryError != null) {
+                errors.add("第" + rowNum + "行: " + categoryError);
+            }
+
             // ---- 选科类型枚举 ----
             if (StringUtils.hasText(reqType) && !validReqTypes.contains(reqType)) {
                 errors.add("第" + rowNum + "行: 选科类型[" + reqType + "]不合法，只允许：不限/2选1/3选1/必选1/必选2/必选3");
@@ -449,12 +503,14 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             // ---- 科目枚举与数量 ----
             List<String> subjectsList = new ArrayList<>();
             if (StringUtils.hasText(dto.getSubjectsStr())) {
+                Set<String> validSubjects = validSubjectsByProvince.computeIfAbsent(province, this::allowedGroupSubjects);
                 String[] subjectArr = dto.getSubjectsStr().split("[,，]");
                 for (String subject : subjectArr) {
                     String s = subject.trim();
                     if (StringUtils.hasText(s)) {
                         if (!validSubjects.contains(s)) {
-                            errors.add("第" + rowNum + "行: 科目[" + s + "]不合法，只允许：物理/化学/生物/历史/地理/政治/文科/理科");
+                            errors.add("第" + rowNum + "行: 科目[" + s + "]不合法，" + province + "只允许："
+                                    + String.join("/", validSubjects));
                         } else {
                             subjectsList.add(s);
                         }
@@ -501,6 +557,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             // ---- 数值范围校验（对齐数据库类型，防止超限打崩DB）----
             if (dto.getAdmissionCount() != null && (dto.getAdmissionCount() < 0 || dto.getAdmissionCount() > 99999)) {
                 errors.add("第" + rowNum + "行: 录取人数范围0-99999");
+            }
+            if (dto.getEnrollmentCount() != null && (dto.getEnrollmentCount() < 0 || dto.getEnrollmentCount() > 99999)) {
+                errors.add("第" + rowNum + "行: 招生人数范围0-99999");
             }
             if (dto.getMinScore() != null && (dto.getMinScore() < 0 || dto.getMinScore() > 900)) {
                 errors.add("第" + rowNum + "行: 最低分范围0-900");
@@ -565,9 +624,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             University university = universityCache.get(uniName);
 
             // ---- 与数据库已有专业代码冲突检查（关键：保证要么全成功要么全失败）----
-            // 专业组业务键不再含年份：同一专业组跨年唯一，真实分数年份记在明细 history[].year。
-            String groupKey = String.format("%s_%s_%s_%s",
-                    uniName, province, batch, groupCode);
+            // 导入分组键不含分数年份：统一组年份来自本次操作的快照，真实年份记在明细 history[].year。
+            // 科类必须进业务键：同一院校物理类/历史类可能用相同组代码，不含科类会被合并成一组。
+            String groupKey = buildGroupKey(uniName, province, batch, subjectType, groupCode);
 
             // 查询 DB 中该业务键对应的专业组（带缓存，null 也会缓存表示查过但不存在）
             AdmissionGroup existingGroup = existingGroupCache.get(groupKey);
@@ -575,43 +634,32 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 existingGroup = admissionGroupMapper.selectOne(
                         Wrappers.lambdaQuery(AdmissionGroup.class)
                                 .eq(AdmissionGroup::getUniversityId, university.getId())
-                                .eq(AdmissionGroup::getYear, admissionYearProperties.getUnifiedYear())
+                                .eq(AdmissionGroup::getYear, ctx.configSnapshot.unifiedYear())
                                 .eq(AdmissionGroup::getProvince, province)
                                 .eq(AdmissionGroup::getBatch, batch)
+                                .eq(AdmissionGroup::getSubjectType, subjectType)
                                 .eq(AdmissionGroup::getGroupCode, groupCode)
                                 .eq(AdmissionGroup::getIsDeleted, false));
                 existingGroupCache.put(groupKey, existingGroup);
             }
 
-            // 若专业组已存在，检查「专业代码 + 分数年份」是否已存在：
-            // 同专业不同年份必须放行（history 跨年累积），仅同年同专业才算重复。
+            // 同专业不同年份照常追加；同年仅允许补齐尚未填写的计划人数。
+            String majorYearKey = majorCode + "_" + dto.getScoreYear();
             if (existingGroup != null) {
-                Integer groupId = existingGroup.getId();
-                Set<String> dbMajorYearKeys = existingMajorCodesCache.get(groupId);
-                if (dbMajorYearKeys == null) {
-                    List<AdmissionMajorScore> existingMajors = admissionMajorScoreMapper.selectList(
-                            Wrappers.lambdaQuery(AdmissionMajorScore.class)
-                                    .eq(AdmissionMajorScore::getGroupId, groupId)
-                                    .eq(AdmissionMajorScore::getIsDeleted, false)
-                                    .select(AdmissionMajorScore::getMajorCode, AdmissionMajorScore::getHistory));
-                    dbMajorYearKeys = new HashSet<>();
-                    for (AdmissionMajorScore em : existingMajors) {
-                        for (Integer y : extractHistoryYears(em.getHistory())) {
-                            dbMajorYearKeys.add(em.getMajorCode() + "_" + y);
-                        }
+                ExistingMajorYear existingYear = existingMajorYearsCache
+                        .computeIfAbsent(existingGroup.getId(), this::indexExistingMajorYears)
+                        .get(majorYearKey);
+                if (existingYear != null) {
+                    if (dto.getEnrollmentCount() == null || existingYear.hasEnrollmentCount()) {
+                        errors.add("第" + rowNum + "行: 专业代码[" + majorCode + "]在数据库该专业组下"
+                                + dto.getScoreYear() + "年数据已存在");
+                        continue;
                     }
-                    existingMajorCodesCache.put(groupId, dbMajorYearKeys);
-                }
-                String majorYearKey = majorCode + "_" + dto.getScoreYear();
-                if (dbMajorYearKeys.contains(majorYearKey)) {
-                    errors.add("第" + rowNum + "行: 专业代码[" + majorCode + "]在数据库该专业组下"
-                            + dto.getScoreYear() + "年数据已存在");
-                    continue;
+                    ctx.enrollmentBackfills.put(dto, existingYear.majorId());
                 }
             }
 
             // ---- Excel 内同组「专业代码 + 分数年份」重复检查 ----
-            String majorYearKey = majorCode + "_" + dto.getScoreYear();
             Set<String> excelCodes = groupMajorCodes.computeIfAbsent(groupKey, k -> new HashSet<>());
             if (excelCodes.contains(majorYearKey)) {
                 errors.add("第" + rowNum + "行: 专业代码[" + majorCode + "]在"
@@ -630,63 +678,67 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
     }
 
     /**
-     * 校验上下文：承载解析结果与校验过程中复用的查询缓存，避免 preValidate 与 importData 重复读文件/查库。
+     * 校验上下文：保留本次操作的配置快照、解析结果和查询缓存，供校验和写入复用。
      */
     private static class ImportValidationContext {
+        final AdmissionGroupConfigService.Snapshot configSnapshot;
         List<AdmissionImportDTO> dataList;
         List<String> errors = new ArrayList<>();
         Map<String, University> universityCache = new HashMap<>();
         Map<String, AdmissionGroup> existingGroupCache = new HashMap<>();
         Map<AdmissionImportDTO, Integer> rowNumMap = new HashMap<>();
+        /** 行 -> 二级专业合法名列表（幻觉名已丢弃）。DTO 作 key，校验阶段不得改其字段。 */
+        Map<AdmissionImportDTO, List<String>> extraMajorNamesCache = new HashMap<>();
+        /** 仅补计划的行 -> 校验时匹配的明细 ID。 */
+        final Map<AdmissionImportDTO, Integer> enrollmentBackfills = new HashMap<>();
+
+        ImportValidationContext(AdmissionGroupConfigService.Snapshot configSnapshot) {
+            this.configSnapshot = configSnapshot;
+        }
     }
 
     /**
-     * 执行实际插入：按专业组分组，新建或更新专业组，再全量插入专业明细。
-     * 校验阶段已确认无冲突，此处不再 skip。
-     * 每行写库（insert/updateById/appendHistory）均包 try-catch，异常带原 Excel 行号收集到 rowErrors；
-     * 任一写库失败即标记整批回滚，结束后统一抛出，保证"要么全成功，要么全失败"。
+     * 按专业组写入普通导入行；同年补计划行只更新明细 history 的计划人数。
+     * 任一写库失败即标记整批回滚，汇总原 Excel 行号后统一抛出。
      *
      * @return int[]{groupsCreated, groupsUpdated, majorsCreated, majorsUpdated}
      */
-    private int[] doInsert(List<AdmissionImportDTO> dataList,
-                           Map<String, University> universityCache,
-                           Map<String, AdmissionGroup> existingGroupCache,
-                           OffsetDateTime now,
-                           Map<AdmissionImportDTO, Integer> rowNumMap,
-                           TransactionStatus status) {
-        final ObjectMapper objectMapper = new ObjectMapper();
+    private int[] doInsert(ImportValidationContext ctx, OffsetDateTime now, TransactionStatus status) {
         List<String> rowErrors = new ArrayList<>();
         int groupsCreated = 0;
         int groupsUpdated = 0;
         int majorsCreated = 0;
         int majorsUpdated = 0;
 
-        // 按专业组业务键分组（不含年份：统一年份常量，跨年数据落到同一组的 history）
+        // 按专业组业务键分组（本批的组年份固定，跨年数据落到同一组的 history）
         Map<String, List<AdmissionImportDTO>> groupedData = new LinkedHashMap<>();
-        for (AdmissionImportDTO dto : dataList) {
-            String groupKey = String.format("%s_%s_%s_%s",
-                    dto.getUniversityName().trim(), dto.getProvince().trim(),
-                    dto.getBatch().trim(), dto.getGroupCode().trim());
+        for (AdmissionImportDTO dto : ctx.dataList) {
+            String groupKey = buildGroupKey(dto.getUniversityName().trim(), dto.getProvince().trim(),
+                    dto.getBatch().trim(), dto.getSubjectType().trim(), dto.getGroupCode().trim());
             groupedData.computeIfAbsent(groupKey, k -> new ArrayList<>()).add(dto);
         }
 
         for (Map.Entry<String, List<AdmissionImportDTO>> entry : groupedData.entrySet()) {
             List<AdmissionImportDTO> rows = entry.getValue();
-            AdmissionImportDTO firstRow = rows.get(0);
-            University university = universityCache.get(firstRow.getUniversityName().trim());
-            int groupRowNum = rowNumMap.getOrDefault(firstRow, 0);
+            // 混合导入也只能用普通行更新专业组信息，不能读补计划行的字段。
+            AdmissionImportDTO firstRow = rows.stream()
+                    .filter(row -> !ctx.enrollmentBackfills.containsKey(row))
+                    .findFirst().orElse(rows.get(0));
+            University university = ctx.universityCache.get(firstRow.getUniversityName().trim());
+            int groupRowNum = ctx.rowNumMap.getOrDefault(firstRow, 0);
 
             // 查询或创建专业组
-            AdmissionGroup existingGroup = existingGroupCache.get(entry.getKey());
-            Integer groupId;
+            AdmissionGroup existingGroup = ctx.existingGroupCache.get(entry.getKey());
+            Integer groupId = existingGroup == null ? null : existingGroup.getId();
             if (existingGroup == null) {
                 AdmissionGroup group = AdmissionGroup.builder()
                         .universityId(university.getId())
                         .universityName(university.getName())
                     .cityName(university.getCityName())
-                    .year(admissionYearProperties.getUnifiedYear())
+                    .year(ctx.configSnapshot.unifiedYear())
                     .province(firstRow.getProvince().trim())
                     .batch(firstRow.getBatch().trim())
+                    .subjectType(firstRow.getSubjectType().trim())
                     .enrollmentCode(firstRow.getEnrollmentCode())
                     .groupCode(firstRow.getGroupCode().trim())
                         .groupName(StringUtils.hasText(firstRow.getGroupName()) ? firstRow.getGroupName().trim() : firstRow.getGroupCode().trim())
@@ -706,8 +758,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                     rowErrors.add("第" + groupRowNum + "行: 专业组保存失败[" + firstRow.getGroupCode() + "]: " + e.getMessage());
                     continue;
                 }
-            } else {
-                groupId = existingGroup.getId();
+            } else if (!ctx.enrollmentBackfills.containsKey(firstRow)) {
                 if (StringUtils.hasText(firstRow.getEnrollmentCode())) {
                     existingGroup.setEnrollmentCode(firstRow.getEnrollmentCode());
                 }
@@ -734,29 +785,45 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 }
             }
 
-            // 插入或更新专业明细（history jsonb 追加当年数据）
             for (AdmissionImportDTO row : rows) {
-                int majorRowNum = rowNumMap.getOrDefault(row, 0);
-                List<String> constraintsList = parseList(row.getConstraintsStr());
-
-                // 构建该分数年份的 history 条目
-                Map<String, Object> historyEntry = new LinkedHashMap<>();
-                historyEntry.put("year", row.getScoreYear().intValue());
-                historyEntry.put("admissionCount", row.getAdmissionCount());
-                historyEntry.put("minScore", row.getMinScore());
-                historyEntry.put("minRank", row.getMinRank());
-                historyEntry.put("avgScore", row.getAvgScore());
-                historyEntry.put("avgRank", row.getAvgRank());
-                historyEntry.put("maxScore", row.getMaxScore());
-                historyEntry.put("maxRank", row.getMaxRank());
-
+                int majorRowNum = ctx.rowNumMap.getOrDefault(row, 0);
                 try {
-                    // 查找已存在的专业明细
+                    Integer backfillId = ctx.enrollmentBackfills.get(row);
+                    if (backfillId != null) {
+                        int affected = admissionMajorScoreMapper.fillMissingEnrollmentCount(
+                                backfillId, groupId, row.getMajorCode().trim(), row.getScoreYear().intValue(),
+                                row.getEnrollmentCount());
+                        if (affected != 1) {
+                            throw new BusinessException(400, row.getScoreYear() + "年数据已变更或计划人数已存在，请重新校验");
+                        }
+                        majorsUpdated++;
+                        continue;
+                    }
+
+                    List<String> constraintsList = parseList(row.getConstraintsStr());
+                    Map<String, Object> historyEntry = new LinkedHashMap<>();
+                    historyEntry.put("year", row.getScoreYear().intValue());
+                    historyEntry.put("admissionCount", row.getAdmissionCount());
+                    if (row.getEnrollmentCount() != null) {
+                        historyEntry.put("enrollmentCount", row.getEnrollmentCount());
+                    }
+                    historyEntry.put("minScore", row.getMinScore());
+                    historyEntry.put("minRank", row.getMinRank());
+                    historyEntry.put("avgScore", row.getAvgScore());
+                    historyEntry.put("avgRank", row.getAvgRank());
+                    historyEntry.put("maxScore", row.getMaxScore());
+                    historyEntry.put("maxRank", row.getMaxRank());
+
+                    // 静态字段补空不读取 history，避免写回过期历史覆盖并发补计划。
                     AdmissionMajorScore existingMajor = admissionMajorScoreMapper.selectOne(
                             Wrappers.lambdaQuery(AdmissionMajorScore.class)
                                     .eq(AdmissionMajorScore::getGroupId, groupId)
                                     .eq(AdmissionMajorScore::getMajorCode, row.getMajorCode().trim())
-                                    .eq(AdmissionMajorScore::getIsDeleted, false));
+                                    .eq(AdmissionMajorScore::getIsDeleted, false)
+                                    .select(AdmissionMajorScore::getId, AdmissionMajorScore::getEducationLevel,
+                                            AdmissionMajorScore::getDuration, AdmissionMajorScore::getTuition,
+                                            AdmissionMajorScore::getDescription, AdmissionMajorScore::getExtraMajorNames,
+                                            AdmissionMajorScore::getConstraints));
 
                     if (existingMajor != null) {
                         // 补空不覆盖：DB 为空且导入有值才补齐静态字段，已有数据保留
@@ -769,12 +836,18 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                             existingMajor.setDuration(row.getDuration());
                             majorChanged = true;
                         }
-                        if (StringUtils.hasText(row.getTuition()) && !StringUtils.hasText(existingMajor.getTuition())) {
+                        if (row.getTuition() != null && existingMajor.getTuition() == null) {
                             existingMajor.setTuition(row.getTuition());
                             majorChanged = true;
                         }
                         if (StringUtils.hasText(row.getMajorDescription()) && !StringUtils.hasText(existingMajor.getDescription())) {
                             existingMajor.setDescription(row.getMajorDescription());
+                            majorChanged = true;
+                        }
+                        // 二级专业：TEXT[] 补空不覆盖；DB 为 null/空且本次解析有合法名才补
+                        List<String> secondaryMajors = ctx.extraMajorNamesCache.get(row);
+                        if (!isBlankList(secondaryMajors) && isBlankList(existingMajor.getExtraMajorNames())) {
+                            existingMajor.setExtraMajorNames(secondaryMajors);
                             majorChanged = true;
                         }
                         // constraints 是 TEXT[] 数组，空集合陷阱防护：DB 为 null/空数组且导入有值才补
@@ -805,6 +878,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                                 .duration(row.getDuration())
                                 .tuition(row.getTuition())
                                 .description(row.getMajorDescription())
+                                .extraMajorNames(ctx.extraMajorNamesCache.get(row))
                                 .history(historyArray)
                                 .constraints(constraintsList)
                                 .createdAt(now)
@@ -827,6 +901,39 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
     }
 
     /**
+     * 解析"二级专业"列：中英文逗号分隔，元素去首尾空格后须精确命中专业库白名单。
+     * <p>
+     * 不做括号转换或去"(等专业)"等语义裁剪——写入值必须精确等于 t_major.major_name，
+     * 否则查组的数组交集匹配永远命中不了且无法定位原因。名字形态由本地 AI 提取阶段负责对齐。
+     * 幻觉名一律丢弃并告警，绝不写入库。
+     * </p>
+     *
+     * @return 合法名列表（库中原名，已去重，顺序保留）；空表示无有效值
+     */
+    private List<String> resolveSecondaryMajors(String raw, Set<String> validMajorNames, int rowNum) {
+        List<String> tokens = parseList(raw);
+        if (tokens.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> resolved = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String token : tokens) {
+            String name = token.trim();
+            if (!StringUtils.hasText(name)) {
+                continue;
+            }
+            if (!validMajorNames.contains(name)) {
+                log.warn("第{}行: 二级专业[{}]不在专业库中，已丢弃", rowNum, name);
+                continue;
+            }
+            if (seen.add(name)) {
+                resolved.add(name);
+            }
+        }
+        return resolved;
+    }
+
+    /**
      * 将逗号分隔字符串解析为列表
      */
     private List<String> parseList(String str) {
@@ -842,29 +949,34 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         return result;
     }
 
-    /**
-     * 从明细 history jsonb 中解析出已有的分数年份集合。
-     * history 经 JsonbTypeHandler(raw List.class) 读出为 List&lt;Map&gt;，用 ObjectMapper 转出 year。
-     */
-    private Set<Integer> extractHistoryYears(Object history) {
-        Set<Integer> years = new HashSet<>();
-        if (!(history instanceof List) || ((List<?>) history).isEmpty()) {
-            return years;
-        }
+    private record ExistingMajorYear(Integer majorId, boolean hasEnrollmentCount) {}
+
+    /** 与写入 SQL 一致：已有同年多条时，只看数组中的第一条。 */
+    private Map<String, ExistingMajorYear> indexExistingMajorYears(Integer groupId) {
+        List<AdmissionMajorScore> existingMajors = admissionMajorScoreMapper.selectList(
+                Wrappers.lambdaQuery(AdmissionMajorScore.class)
+                        .eq(AdmissionMajorScore::getGroupId, groupId)
+                        .eq(AdmissionMajorScore::getIsDeleted, false)
+                        .select(AdmissionMajorScore::getId, AdmissionMajorScore::getMajorCode,
+                                AdmissionMajorScore::getHistory));
+        Map<String, ExistingMajorYear> years = new HashMap<>();
         ObjectMapper om = new ObjectMapper();
-        for (Object item : (List<?>) history) {
-            try {
-                Map<?, ?> m = item instanceof Map
-                        ? (Map<?, ?>) item
-                        : om.convertValue(item, Map.class);
-                Object y = m.get("year");
-                if (y instanceof Number) {
-                    years.add(((Number) y).intValue());
-                } else if (y != null) {
-                    years.add(Integer.parseInt(y.toString()));
+        for (AdmissionMajorScore major : existingMajors) {
+            if (!(major.getHistory() instanceof List<?> entries)) {
+                continue;
+            }
+            for (Object item : entries) {
+                try {
+                    Map<?, ?> entry = item instanceof Map<?, ?> map ? map : om.convertValue(item, Map.class);
+                    Object rawYear = entry == null ? null : entry.get("year");
+                    if (rawYear != null) {
+                        int year = Integer.parseInt(rawYear.toString().strip());
+                        years.putIfAbsent(major.getMajorCode() + "_" + year,
+                                new ExistingMajorYear(major.getId(), entry.get("enrollmentCount") != null));
+                    }
+                } catch (IllegalArgumentException e) {
+                    log.warn("解析 history 年份失败，跳过该条: {}", e.getMessage());
                 }
-            } catch (Exception e) {
-                log.warn("解析 history 年份失败，跳过该条: {}", e.getMessage());
             }
         }
         return years;
@@ -903,6 +1015,70 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         Integer count = admissionGroupMapper.recalcAllGroups();
         log.info("全量重算聚合数据完成，处理专业组数量={}", count);
         return count;
+    }
+
+    /**
+     * 专业组选科要求允许出现的科目：该省科目池（默认六科，浙江七选三含「技术」）+ 传统文科/理科。
+     * 3+1+2 省份的科目池即默认六科（首选物理/历史 + 再选四科）。
+     */
+    private Set<String> allowedGroupSubjects(String province) {
+        Set<String> allowed = new LinkedHashSet<>(provinceReformService.getSubjectPool(province));
+        allowed.add(SubjectCategoryUtil.ARTS);
+        allowed.add(SubjectCategoryUtil.SCIENCE);
+        return allowed;
+    }
+
+    /** 单条新增/修改专业组时校验选科科目，口径与 Excel 导入一致。 */
+    private void validateGroupSubjects(List<String> subjects, String province) {
+        if (subjects == null || subjects.isEmpty()) {
+            return;
+        }
+        Set<String> allowed = allowedGroupSubjects(province);
+        List<String> invalid = subjects.stream()
+                .filter(subject -> subject == null || !allowed.contains(subject.trim()))
+                .toList();
+        if (!invalid.isEmpty()) {
+            throw new BusinessException(400, "科目" + invalid + "不合法，" + province + "只允许："
+                    + String.join("/", allowed));
+        }
+    }
+
+    /** 导入时的专业组业务键（校验阶段与写库阶段必须同一口径）。 */
+    private static String buildGroupKey(String universityName, String province, String batch,
+                                        String subjectType, String groupCode) {
+        return String.join("_", universityName, province, batch, subjectType, groupCode);
+    }
+
+    /**
+     * 校验科类：必须是合法科类，且符合该省该年份的改革模式
+     * （3+1+2：物理类/历史类/不分文理；传统文理：文科/理科/不分文理；3+3：不分文理）。
+     *
+     * @return trim 后的科类
+     */
+    private String validateSubjectType(String subjectType, String province, Short year) {
+        String trimmed = subjectType == null ? null : subjectType.trim();
+        String error = subjectTypeError(trimmed, province, year);
+        if (error != null) {
+            throw new BusinessException(400, error);
+        }
+        return trimmed;
+    }
+
+    /** 科类校验的错误信息；合法时返回 null（单条新增/修改与 Excel 导入共用同一口径）。 */
+    private String subjectTypeError(String subjectType, String province, Short year) {
+        if (!StringUtils.hasText(subjectType)) {
+            return "科类不能为空";
+        }
+        if (!SubjectCategoryUtil.ALL.contains(subjectType)) {
+            return "科类[" + subjectType + "]不合法，只允许：物理类/历史类/文科/理科/不分文理";
+        }
+        String reformModel = provinceReformService.getReformModel(province, year);
+        Set<String> allowed = SubjectCategoryUtil.allowedFor(reformModel);
+        if (!allowed.contains(subjectType)) {
+            return "科类[" + subjectType + "]与" + province + year + "年改革模式[" + reformModel
+                    + "]不符，只允许：" + String.join("/", new TreeSet<>(allowed));
+        }
+        return null;
     }
 
     /**
@@ -946,6 +1122,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         vo.setYear(entity.getYear());
         vo.setProvince(entity.getProvince());
         vo.setBatch(entity.getBatch());
+        vo.setSubjectType(entity.getSubjectType());
         vo.setEnrollmentCode(entity.getEnrollmentCode());
         vo.setGroupCode(entity.getGroupCode());
         vo.setGroupName(entity.getGroupName());
@@ -973,6 +1150,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         vo.setYear(entity.getYear());
         vo.setProvince(entity.getProvince());
         vo.setBatch(entity.getBatch());
+        vo.setSubjectType(entity.getSubjectType());
         vo.setEnrollmentCode(entity.getEnrollmentCode());
         vo.setGroupCode(entity.getGroupCode());
         vo.setGroupName(entity.getGroupName());

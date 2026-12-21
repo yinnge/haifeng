@@ -5,6 +5,7 @@ import com.haifeng.common.entity.algorithm.ConstraintDict;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
 import com.haifeng.common.mapper.algorithm.MemberGaokaoMapper;
+import com.haifeng.common.service.algorithm.ProvinceReformService;
 import com.haifeng.common.service.algorithm.matcher.operator.OperatorStrategy;
 import com.haifeng.common.service.algorithm.matcher.operator.OperatorStrategyFactory;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +34,7 @@ public class ConstraintMatcherServiceImpl implements ConstraintMatcherService {
     private final OperatorStrategyFactory strategyFactory;
     private final FieldValueExtractor fieldExtractor;
     private final RedisTemplate<String, Object> redisTemplate;
+    private final ProvinceReformService provinceReformService;
 
     @Override
     public List<String> matchConstraints(Long memberId) {
@@ -62,9 +64,16 @@ public class ConstraintMatcherServiceImpl implements ConstraintMatcherService {
             return Collections.emptyList();
         }
 
+        // 标准分省份（海南）的单科成绩不是原始分，无法判断「数学 ≥ 120」这类条件
+        boolean standardizedScores = provinceReformService.isScoreStandardized(gaokao.getGaokaoProvince());
+
         // 遍历匹配
         List<String> triggeredCodes = new ArrayList<>();
         for (ConstraintDict constraint : constraints) {
+            if (standardizedScores && usesSubjectScore(constraint)) {
+                // 整条约束跳过（视为不触发）。不能只把单科值当 null：NE / IS_NULL 遇到 null 会误判为触发
+                continue;
+            }
             if (isTriggered(gaokao, constraint)) {
                 triggeredCodes.add(constraint.getCode());
             }
@@ -113,6 +122,16 @@ public class ConstraintMatcherServiceImpl implements ConstraintMatcherService {
         } catch (Exception e) {
             log.warn("清除约束缓存失败", e);
         }
+    }
+
+    /** 主条件或附加条件引用了单科成绩字段 */
+    private boolean usesSubjectScore(ConstraintDict constraint) {
+        return isSubjectScoreField(constraint.getCheckField()) || isSubjectScoreField(constraint.getExtraField());
+    }
+
+    /** Set.of(...).contains(null) 会抛 NPE，附加条件字段通常为空，必须先判空 */
+    private static boolean isSubjectScoreField(String field) {
+        return field != null && FieldValueExtractor.SUBJECT_SCORE_FIELDS.contains(field);
     }
 
     /**

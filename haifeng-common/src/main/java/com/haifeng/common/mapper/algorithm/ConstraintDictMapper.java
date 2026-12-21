@@ -24,6 +24,22 @@ public interface ConstraintDictMapper extends BaseMapper<ConstraintDict> {
     @Select("SELECT * FROM t_constraint_dict WHERE is_active = true AND is_deleted = FALSE ORDER BY sort_order ASC")
     List<ConstraintDict> selectActiveList();
 
+    /** 全局招生报考限制选项：只提供仍被有效招生专业使用的字典项。 */
+    @Select("""
+            SELECT cd.code, cd.name, cd.category, cd.severity
+            FROM t_constraint_dict cd
+            WHERE cd.is_active = TRUE AND cd.is_deleted = FALSE
+              AND EXISTS (
+                  SELECT 1
+                  FROM t_admission_major_score am
+                  JOIN t_admission_group ag ON ag.id = am.group_id AND ag.is_deleted = FALSE
+                  WHERE am.is_deleted = FALSE
+                    AND am.constraints @> ARRAY[CAST(cd.name AS TEXT)]
+              )
+            ORDER BY cd.sort_order ASC, cd.code ASC
+            """)
+    List<ConstraintDict> selectActiveAdmissionOptions();
+
     @Select("SELECT name FROM t_constraint_dict WHERE is_active = true AND is_deleted = FALSE")
     List<String> selectActiveNames();
 

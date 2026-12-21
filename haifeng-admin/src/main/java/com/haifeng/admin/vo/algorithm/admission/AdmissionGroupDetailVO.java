@@ -14,6 +14,8 @@ public class AdmissionGroupDetailVO {
     private Short year;
     private String province;
     private String batch;
+    /** 科类：物理类/历史类/文科/理科/不分文理 */
+    private String subjectType;
     private String enrollmentCode;
     private String groupCode;
     private String groupName;

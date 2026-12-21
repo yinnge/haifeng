@@ -37,6 +37,7 @@ class AdmissionHistory {
                 .maxScore(intVal(h, "maxScore"))
                 .maxRank(intVal(h, "maxRank"))
                 .admissionCount(intVal(h, "admissionCount"))
+                .enrollmentCount(intVal(h, "enrollmentCount"))
                 .build()).toList();
     }
 
@@ -61,6 +62,7 @@ class AdmissionHistory {
                 .safetyDescription(safety.getSafetyDescription())
                 .majorCode(major.getMajorCode())
                 .majorName(major.getMajorName())
+                .extraMajorNames(major.getExtraMajorNames() == null ? Collections.emptyList() : major.getExtraMajorNames())
                 .educationLevel(major.getEducationLevel())
                 .duration(major.getDuration())
                 .tuition(major.getTuition())

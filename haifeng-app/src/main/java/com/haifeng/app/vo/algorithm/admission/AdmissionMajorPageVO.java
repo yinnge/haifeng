@@ -22,9 +22,17 @@ public class AdmissionMajorPageVO {
 
     private String majorCode;
     private String majorName;
+
+    /**
+     * 招生大类/试验班包含的真实专业名（标准名）。为空=1级（majorName 本身即标准专业）；
+     * 非空=2级，前端点明细时据此弹窗选一个跳详情。
+     */
+    private List<String> extraMajorNames;
+
     private String educationLevel;
     private String duration;
-    private String tuition;
+    /** 年学费（元/年），null 表示未知。 */
+    private Integer tuition;
     private String description;
     private List<String> constraints;
 

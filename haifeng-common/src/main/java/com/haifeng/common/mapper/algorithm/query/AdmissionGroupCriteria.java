@@ -14,8 +14,13 @@ public class AdmissionGroupCriteria {
     String batchAliases;
     short startYear;
     short endYear;
-    boolean subjectFilter;
+    /** 考生可见的专业组科类（本科类 + 不分文理）；App 入参应预先校验科类。 */
+    List<String> subjectCategories;
     String userSubjects;
+    /** 该省选考科目池（PG 数组字面量，如 {物理,化学,生物,政治,历史,地理,技术}），用于校验组内选科要求里的科目是否合法 */
+    String groupSubjects;
+    boolean unrestrictedSubjectsOnly;
+    List<String> requiredSubjects;
     String universityName;
     String cityName;
     String groupName;
@@ -28,7 +33,27 @@ public class AdmissionGroupCriteria {
     List<String> educationLevel;
     List<String> category;
     List<String> department;
+    /** 由服务端配置解析的当前学科评估轮次，不接受 App 请求传入。 */
+    String evaluationRound;
+    List<String> evaluationGrades;
     List<Long> catalogMajorIds;
+    List<String> includeConstraintNames;
+    List<String> excludeConstraintNames;
+    Integer minTuition;
+    Integer maxTuition;
+
+    public boolean isAdmissionDetailFilter() {
+        return isCatalogMajorFilter() || hasValues(includeConstraintNames) || hasValues(excludeConstraintNames)
+                || isTuitionFilter();
+    }
+
+    public boolean isTuitionFilter() {
+        return minTuition != null || maxTuition != null;
+    }
+
+    public boolean isSubjectCategoryFilter() {
+        return hasValues(subjectCategories);
+    }
 
     public boolean isCatalogMajorFilter() {
         return hasValues(catalogMajorIds);

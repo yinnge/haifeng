@@ -4,19 +4,22 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.haifeng.app.dto.algorithm.GaokaoArchiveSaveDTO;
 import com.haifeng.app.service.algorithm.GaokaoArchiveService;
 import com.haifeng.app.vo.algorithm.*;
-import com.haifeng.common.config.AdmissionYearProperties;
-import com.haifeng.common.entity.algorithm.BatchScoreLine;
+import com.haifeng.common.entity.algorithm.GaokaoBatch;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
+import com.haifeng.common.entity.algorithm.ScoreLine;
 import com.haifeng.common.entity.algorithm.ScoreRank;
 import com.haifeng.common.enums.ReformModelEnum;
 import com.haifeng.common.exception.BusinessException;
-import com.haifeng.common.mapper.algorithm.BatchScoreLineMapper;
+import com.haifeng.common.mapper.algorithm.GaokaoBatchMapper;
 import com.haifeng.common.mapper.algorithm.MemberGaokaoMapper;
+import com.haifeng.common.mapper.algorithm.ScoreLineMapper;
 import com.haifeng.common.mapper.algorithm.ScoreRankMapper;
 import com.haifeng.common.response.ResultCode;
 import com.haifeng.common.service.algorithm.ProvinceReformService;
+import com.haifeng.common.service.algorithm.config.AdmissionGroupConfigService;
 import com.haifeng.common.util.SecurityUtil;
 import com.haifeng.common.util.SnowflakeIdGenerator;
+import com.haifeng.common.util.SubjectCategoryUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -26,7 +29,6 @@ import org.springframework.util.StringUtils;
 import java.time.OffsetDateTime;
 import java.time.Year;
 import java.util.*;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -36,26 +38,37 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
     private final MemberGaokaoMapper memberGaokaoMapper;
     private final ProvinceReformService provinceReformService;
     private final ScoreRankMapper scoreRankMapper;
-    private final BatchScoreLineMapper batchScoreLineMapper;
-    private final AdmissionYearProperties admissionYearProperties;
+    private final GaokaoBatchMapper gaokaoBatchMapper;
+    private final ScoreLineMapper scoreLineMapper;
+    private final AdmissionGroupConfigService admissionGroupConfigService;
 
-    // 6选3科目池
-    private static final List<String> SUBJECTS_6 = Arrays.asList("物理", "化学", "生物", "政治", "历史", "地理");
+    // 3+3 选考科目池按省份读取（ProvinceReformService.getSubjectPool：默认六科，浙江七选三含技术）
     // 3+1+2 首选科目
     private static final List<String> SUBJECTS_FIRST_312 = Arrays.asList("物理", "历史");
     // 3+1+2 再选科目
     private static final List<String> SUBJECTS_SECOND_312 = Arrays.asList("化学", "生物", "政治", "地理");
     // 传统文理选项
     private static final List<String> SUBJECTS_TRADITIONAL = Arrays.asList("文科", "理科");
+    /** 技术（浙江七选三） */
+    private static final String TECHNOLOGY = "技术";
+
+    /** 普通省份单科上限：语数外 150，选考科目 100（上海选考满分 70 也落在此范围内） */
+    private static final int MAX_MAIN_SUBJECT = 150;
+    private static final int MAX_ELECTIVE_SUBJECT = 100;
+    /** 标准分省份（海南）单科标准分区间：Ti = 180 + 30×Zi ∈ [60, 300] */
+    private static final int MIN_STANDARD_SUBJECT = 60;
+    private static final int MAX_STANDARD_SUBJECT = 300;
 
     @Override
     public ReformModelVO getReformModel(String province, Integer year) {
         String reformModel = provinceReformService.getReformModel(province, year.shortValue());
-        Map<String, List<String>> subjects = buildSubjectOptions(reformModel);
+        Map<String, List<String>> subjects = buildSubjectOptions(reformModel, province);
 
         return ReformModelVO.builder()
                 .reformModel(reformModel)
                 .subjects(subjects)
+                .totalScore((int) provinceReformService.getTotalScore(province))
+                .scoreStandardized(provinceReformService.isScoreStandardized(province))
                 .build();
     }
 
@@ -70,7 +83,10 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
     }
 
     @Override
-    public ScoreRankVO getRank(String province, Integer year, String subjectType, Integer score) {
+    public ScoreRankVO getRank(String province, Integer year, String rawSubjectType, Integer score) {
+        validateTotalScore(province, score, "分数");
+        // 位次表按科类存储；前端传科类时原样使用，传首选科目原值（物理/化学…）时按改革模式转换
+        String subjectType = toCategory(province, year, rawSubjectType);
         // 1. 先查当年数据
         ScoreRank rank = scoreRankMapper.selectOne(
                 new LambdaQueryWrapper<ScoreRank>()
@@ -114,58 +130,91 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
     }
 
     @Override
-    public BatchLineListVO getBatchLines(String province, Integer year, String subjectType) {
-        // 1. 先查当年数据（仅查未删除记录）
-        List<BatchScoreLine> lines = batchScoreLineMapper.selectList(
-                new LambdaQueryWrapper<BatchScoreLine>()
-                        .eq(BatchScoreLine::getProvince, province)
-                        .eq(BatchScoreLine::getYear, year.shortValue())
-                        .eq(BatchScoreLine::getSubjectType, subjectType)
-                        .eq(BatchScoreLine::getIsDeleted, false)
-                        .orderByAsc(BatchScoreLine::getScoreLine)
-        );
-
-        if (!lines.isEmpty()) {
+    public BatchLineListVO getBatchLines(String province, Integer year, String rawSubjectType) {
+        String subjectType = toCategory(province, year, rawSubjectType);
+        // 1. 先查当年数据（批次字典关联分数线，均仅查未删除记录）
+        List<BatchLineVO> batches = loadBatchLineVOs(province, year.shortValue(), subjectType);
+        if (!batches.isEmpty()) {
             return BatchLineListVO.builder()
                     .dataYear(year)
                     .isCurrentYear(true)
-                    .batches(convertToBatchLineVOs(lines))
+                    .batches(batches)
                     .build();
         }
 
-        // 2. 当年无数据，查最近5年（仅查未删除记录；必须限定 < 当年，避免脏的未来年份被当成"最新"）
-        lines = batchScoreLineMapper.selectList(
-                new LambdaQueryWrapper<BatchScoreLine>()
-                        .eq(BatchScoreLine::getProvince, province)
-                        .eq(BatchScoreLine::getSubjectType, subjectType)
-                        .eq(BatchScoreLine::getIsDeleted, false)
-                        .ge(BatchScoreLine::getYear, (short) (year - 5))
-                        .lt(BatchScoreLine::getYear, year.shortValue())
-                        .orderByDesc(BatchScoreLine::getYear)
-                        .orderByAsc(BatchScoreLine::getScoreLine)
-        );
-
-        Integer dataYear = lines.isEmpty() ? null : lines.get(0).getYear().intValue();
-
-        // 只返回最新年份的数据
-        if (dataYear != null) {
-            final Integer finalDataYear = dataYear;
-            lines = lines.stream()
-                    .filter(l -> l.getYear().intValue() == finalDataYear)
-                    .collect(Collectors.toList());
+        // 2. 当年无数据，回退最近5年（必须限定 < 当年，避免脏的未来年份被当成"最新"）
+        for (int back = 1; back <= 5; back++) {
+            int dataYear = year - back;
+            List<BatchLineVO> fallback = loadBatchLineVOs(province, (short) dataYear, subjectType);
+            if (!fallback.isEmpty()) {
+                return BatchLineListVO.builder()
+                        .dataYear(dataYear)
+                        .isCurrentYear(false)
+                        .batches(fallback)
+                        .build();
+            }
         }
 
         return BatchLineListVO.builder()
-                .dataYear(dataYear)
+                .dataYear(null)
                 .isCurrentYear(false)
-                .batches(convertToBatchLineVOs(lines))
+                .batches(Collections.emptyList())
                 .build();
+    }
+
+    /**
+     * 加载某省某年某科类的批次线列表：批次字典提供批次名称和资格线类型，分数线按资格线类型匹配。
+     */
+    private List<BatchLineVO> loadBatchLineVOs(String province, short year, String subjectType) {
+        List<GaokaoBatch> batches = gaokaoBatchMapper.selectList(
+                new LambdaQueryWrapper<GaokaoBatch>()
+                        .eq(GaokaoBatch::getProvince, province)
+                        .eq(GaokaoBatch::getYear, year)
+                        .orderByAsc(GaokaoBatch::getSortNo)
+                        .orderByAsc(GaokaoBatch::getBatchCode)
+                        .orderByAsc(GaokaoBatch::getStage)
+        );
+        if (batches == null || batches.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<ScoreLine> lines = scoreLineMapper.selectList(
+                new LambdaQueryWrapper<ScoreLine>()
+                        .eq(ScoreLine::getProvince, province)
+                        .eq(ScoreLine::getYear, year)
+                        .eq(ScoreLine::getSubjectType, subjectType)
+        );
+        if (lines == null || lines.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Map<String, ScoreLine> lineByType = new HashMap<>();
+        for (ScoreLine line : lines) {
+            if (line.getLineType() != null) {
+                lineByType.putIfAbsent(line.getLineType(), line);
+            }
+        }
+
+        List<BatchLineVO> result = new ArrayList<>();
+        for (GaokaoBatch batch : batches) {
+            ScoreLine line = lineByType.get(batch.getEligibilityLineType());
+            if (line == null || line.getScore() == null) {
+                continue;
+            }
+            result.add(BatchLineVO.builder()
+                    .batch(batch.getBatchName())
+                    .scoreLine(line.getScore())
+                    .rankLine(line.getRankLine())
+                    .build());
+        }
+        return result;
     }
 
     @Override
     @Transactional
     public Long saveArchive(GaokaoArchiveSaveDTO dto) {
         Long memberId = SecurityUtil.getCurrentMemberId();
+        short unifiedYear = admissionGroupConfigService.get().unifiedYear();
 
         MemberGaokao existing = memberGaokaoMapper.selectOne(
                 new LambdaQueryWrapper<MemberGaokao>()
@@ -174,12 +223,13 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
 
         if (existing == null) {
             // ===== 首次保存：省份以入参为准（此后不可再改） =====
-            // 高考年份统一取服务端常量，前端不再传年份
+            // 高考年份来自全局专业组配置，前端不传年份
             String reformModel = provinceReformService.getReformModel(
-                    dto.getGaokaoProvince(), admissionYearProperties.getUnifiedYear());
-            validateSubjects(dto, reformModel);
+                    dto.getGaokaoProvince(), unifiedYear);
+            validateSubjects(dto, reformModel, dto.getGaokaoProvince());
+            validateScores(dto, dto.getGaokaoProvince());
 
-            MemberGaokao entity = convertToEntity(dto);
+            MemberGaokao entity = convertToEntity(dto, unifiedYear);
             entity.setId(SnowflakeIdGenerator.nextId());
             entity.setMemberId(memberId);
             entity.setReformModel(reformModel);
@@ -200,12 +250,26 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                         memberId, dto.getGaokaoProvince(), existing.getGaokaoProvince());
                 throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "高考省份保存后不可修改");
             }
-            // 改革模式按「库中省份」推导，避免入参省份为空时误判为传统文理；年份用统一常量
+            // ===== 选科锁定：科目一经保存即不可更改 =====
+            // 选科直接决定科类归属、位次/批次线口径与专业组可见性，保存后再改会让已填志愿表口径失效。
+            // 此处为服务端强制兜底：前端确认弹框 + 科目按钮置灰只是体验层，接口绕过必须拦住。
+            if (StringUtils.hasText(existing.getSubjectType())
+                    && (!Objects.equals(existing.getSubjectType(), dto.getSubjectType())
+                    || !Objects.equals(existing.getSecondSubjectType(), dto.getSecondSubjectType())
+                    || !Objects.equals(existing.getThirdSubjectType(), dto.getThirdSubjectType()))) {
+                log.warn("拒绝修改已保存档案的选科: memberId={}, 库中={}/{}/{}, 入参={}/{}/{}",
+                        memberId,
+                        existing.getSubjectType(), existing.getSecondSubjectType(), existing.getThirdSubjectType(),
+                        dto.getSubjectType(), dto.getSecondSubjectType(), dto.getThirdSubjectType());
+                throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "选科已确认，保存后不可更改");
+            }
+            // 改革模式按「库中省份」和本次配置年份推导，避免入参省份为空时误判
             String reformModel = provinceReformService.getReformModel(
-                    existing.getGaokaoProvince(), admissionYearProperties.getUnifiedYear());
-            validateSubjects(dto, reformModel);
+                    existing.getGaokaoProvince(), unifiedYear);
+            validateSubjects(dto, reformModel, existing.getGaokaoProvince());
+            validateScores(dto, existing.getGaokaoProvince());
 
-            updateExistingFromDto(existing, dto, reformModel);
+            updateExistingFromDto(existing, dto, reformModel, unifiedYear);
             existing.setUpdatedAt(OffsetDateTime.now());
             memberGaokaoMapper.updateById(existing);
             log.info("更新高考档案成功: memberId={}, archiveId={}", memberId, existing.getId());
@@ -232,15 +296,22 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
 
     // ==================== 私有方法 ====================
 
+    /** 首选科目 → 科类（已是科类口径时原样返回；无法识别时保留原值，查不到即返回空，不改变旧行为）。 */
+    private String toCategory(String province, Integer year, String subjectType) {
+        String reformModel = year == null ? null : provinceReformService.getReformModel(province, year.shortValue());
+        String category = SubjectCategoryUtil.resolve(reformModel, subjectType);
+        return category != null ? category : subjectType;
+    }
+
     /**
      * 构建可选科目选项
      */
-    private Map<String, List<String>> buildSubjectOptions(String reformModel) {
+    private Map<String, List<String>> buildSubjectOptions(String reformModel, String province) {
         Map<String, List<String>> subjects = new LinkedHashMap<>();
 
         if (ReformModelEnum.THREE_PLUS_THREE.getValue().equals(reformModel)) {
-            // 3+3: 6选3
-            subjects.put("first", new ArrayList<>(SUBJECTS_6));
+            // 3+3: 按省份科目池选3（默认六科，浙江七选三含技术）
+            subjects.put("first", new ArrayList<>(provinceReformService.getSubjectPool(province)));
         } else if (ReformModelEnum.THREE_PLUS_ONE_PLUS_TWO.getValue().equals(reformModel)) {
             // 3+1+2: 首选2选1，再选4选2
             subjects.put("first", new ArrayList<>(SUBJECTS_FIRST_312));
@@ -256,7 +327,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
     /**
      * 校验科目是否符合改革模式的合法选项
      */
-    private void validateSubjects(GaokaoArchiveSaveDTO dto, String reformModel) {
+    private void validateSubjects(GaokaoArchiveSaveDTO dto, String reformModel, String province) {
         if (ReformModelEnum.TRADITIONAL.getValue().equals(reformModel)) {
             if (!SUBJECTS_TRADITIONAL.contains(dto.getSubjectType())) {
                 throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "传统文理模式下科目只能是文科或理科");
@@ -278,37 +349,80 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
         }
 
         if (ReformModelEnum.THREE_PLUS_THREE.getValue().equals(reformModel)) {
-            if (!SUBJECTS_6.contains(dto.getSubjectType())) {
-                throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "3+3模式科目只能是物理、化学、生物、政治、历史、地理");
+            List<String> pool = provinceReformService.getSubjectPool(province);
+            String message = "3+3模式选考科目只能是" + String.join("、", pool);
+            if (!pool.contains(dto.getSubjectType())) {
+                throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), message);
             }
-            if (dto.getSecondSubjectType() != null && !SUBJECTS_6.contains(dto.getSecondSubjectType())) {
-                throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "3+3模式选考科目只能是物理、化学、生物、政治、历史、地理");
+            if (dto.getSecondSubjectType() != null && !pool.contains(dto.getSecondSubjectType())) {
+                throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), message);
             }
-            if (dto.getThirdSubjectType() != null && !SUBJECTS_6.contains(dto.getThirdSubjectType())) {
-                throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "3+3模式选考科目只能是物理、化学、生物、政治、历史、地理");
+            if (dto.getThirdSubjectType() != null && !pool.contains(dto.getThirdSubjectType())) {
+                throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), message);
             }
         }
     }
 
     /**
-     * 转换为批次线 VO 列表
+     * 按省份校验分数范围（DTO 注解只做宽松兜底）：
+     * <ul>
+     *   <li>总分、批次省控线 ≤ 该省满分（海南 900 / 上海 660 / 默认 750）；</li>
+     *   <li>标准分省份（海南）单科 60–300；其余省份语数外 0–150、选考 0–100；</li>
+     *   <li>技术成绩只允许科目池含「技术」的省份（浙江）填写。</li>
+     * </ul>
      */
-    private List<BatchLineVO> convertToBatchLineVOs(List<BatchScoreLine> lines) {
-        return lines.stream()
-                .map(line -> BatchLineVO.builder()
-                        .batch(line.getBatch())
-                        .scoreLine(line.getScoreLine())
-                        .rankLine(line.getRankLine())
-                        .build())
-                .collect(Collectors.toList());
+    private void validateScores(GaokaoArchiveSaveDTO dto, String province) {
+        validateTotalScore(province, dto.getScore(), "高考总分");
+        validateTotalScore(province, dto.getBatchLineScore(), "批次省控线");
+
+        if (dto.getScoreTechnology() != null && !provinceReformService.getSubjectPool(province).contains(TECHNOLOGY)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), province + "选考科目不含技术，不能填写技术成绩");
+        }
+
+        boolean standardized = provinceReformService.isScoreStandardized(province);
+        int mainMin = standardized ? MIN_STANDARD_SUBJECT : 0;
+        int mainMax = standardized ? MAX_STANDARD_SUBJECT : MAX_MAIN_SUBJECT;
+        int electiveMin = standardized ? MIN_STANDARD_SUBJECT : 0;
+        int electiveMax = standardized ? MAX_STANDARD_SUBJECT : MAX_ELECTIVE_SUBJECT;
+        String hint = standardized ? "（标准分）" : "";
+
+        checkRange("语文成绩" + hint, dto.getScoreChinese(), mainMin, mainMax);
+        checkRange("数学成绩" + hint, dto.getScoreMath(), mainMin, mainMax);
+        checkRange("外语成绩" + hint, dto.getScoreEnglish(), mainMin, mainMax);
+        checkRange("物理分数" + hint, dto.getScorePhysics(), electiveMin, electiveMax);
+        checkRange("化学分数" + hint, dto.getScoreChemistry(), electiveMin, electiveMax);
+        checkRange("生物分数" + hint, dto.getScoreBiology(), electiveMin, electiveMax);
+        checkRange("政治分数" + hint, dto.getScorePolitics(), electiveMin, electiveMax);
+        checkRange("历史分数" + hint, dto.getScoreHistory(), electiveMin, electiveMax);
+        checkRange("地理分数" + hint, dto.getScoreGeography(), electiveMin, electiveMax);
+        checkRange("技术分数" + hint, dto.getScoreTechnology(), electiveMin, electiveMax);
+    }
+
+    /** 总分类分数不能超过该省满分 */
+    private void validateTotalScore(String province, Integer score, String label) {
+        if (score == null) {
+            return;
+        }
+        short totalScore = provinceReformService.getTotalScore(province);
+        if (score > totalScore) {
+            throw new BusinessException(ResultCode.BAD_REQUEST.getCode(),
+                    label + "不能大于" + totalScore + "（" + province + "满分" + totalScore + "）");
+        }
+    }
+
+    private static void checkRange(String label, Integer value, int min, int max) {
+        if (value != null && (value < min || value > max)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST.getCode(),
+                    label + "须在" + min + "-" + max + "之间");
+        }
     }
 
     /**
      * DTO 转 Entity（仅用于新增）
      */
-    private MemberGaokao convertToEntity(GaokaoArchiveSaveDTO dto) {
+    private MemberGaokao convertToEntity(GaokaoArchiveSaveDTO dto, short unifiedYear) {
         return MemberGaokao.builder()
-                .gaokaoYear(admissionYearProperties.getUnifiedYear())
+                .gaokaoYear(unifiedYear)
                 .gaokaoProvince(dto.getGaokaoProvince())
                 .score(dto.getScore())
                 .rank(dto.getRank())
@@ -324,6 +438,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                 .scorePolitics(dto.getScorePolitics())
                 .scoreHistory(dto.getScoreHistory())
                 .scoreGeography(dto.getScoreGeography())
+                .scoreTechnology(dto.getScoreTechnology())
                 .foreignLanguage(dto.getForeignLanguage())
                 .isColorBlind(dto.getIsColorBlind())
                 .isColorWeak(dto.getIsColorWeak())
@@ -366,8 +481,9 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
      * 更新已有档案：将 DTO 字段设置到 existing 实体。
      * ⚠️ 省份不在此覆盖：省份一经保存即锁定，始终沿用库中值（saveArchive 已做校验拦截）。
      */
-    private void updateExistingFromDto(MemberGaokao existing, GaokaoArchiveSaveDTO dto, String reformModel) {
-        existing.setGaokaoYear(admissionYearProperties.getUnifiedYear());
+    private void updateExistingFromDto(MemberGaokao existing, GaokaoArchiveSaveDTO dto, String reformModel,
+                                       short unifiedYear) {
+        existing.setGaokaoYear(unifiedYear);
         existing.setScore(dto.getScore());
         existing.setRank(dto.getRank());
         existing.setReformModel(reformModel);
@@ -383,6 +499,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
         existing.setScorePolitics(dto.getScorePolitics());
         existing.setScoreHistory(dto.getScoreHistory());
         existing.setScoreGeography(dto.getScoreGeography());
+        existing.setScoreTechnology(dto.getScoreTechnology());
         existing.setForeignLanguage(dto.getForeignLanguage());
         existing.setIsColorBlind(dto.getIsColorBlind());
         existing.setIsColorWeak(dto.getIsColorWeak());
@@ -446,6 +563,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                 .scorePolitics(entity.getScorePolitics())
                 .scoreHistory(entity.getScoreHistory())
                 .scoreGeography(entity.getScoreGeography())
+                .scoreTechnology(entity.getScoreTechnology())
                 .foreignLanguage(entity.getForeignLanguage())
                 .isColorBlind(entity.getIsColorBlind())
                 .isColorWeak(entity.getIsColorWeak())

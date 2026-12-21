@@ -17,6 +17,9 @@ public class AdmissionGroupPageVO {
     /** 目录来源年份的实际录取人数，不是本年计划招生人数。 */
     private Integer admissionCount;
 
+    /** 目录来源年份全组的计划招生人数；任一有效明细缺数据时为 null。 */
+    private Long enrollmentCount;
+
     /** 早于考生高考年份的目录仅供历史参考。 */
     private Boolean historicalReference;
     private Boolean masked;
@@ -56,6 +59,8 @@ public class AdmissionGroupPageVO {
 
     private String cityName;
     private String enrollmentCode;
+    /** 科类：物理类/历史类/文科/理科/不分文理 */
+    private String subjectType;
     private String groupCode;
     private String groupName;
     private List<String> subjects;
