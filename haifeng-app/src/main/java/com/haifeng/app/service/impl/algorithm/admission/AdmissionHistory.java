@@ -68,6 +68,8 @@ class AdmissionHistory {
                 .tuition(major.getTuition())
                 .description(major.getDescription())
                 .constraints(major.getConstraints() == null ? Collections.emptyList() : major.getConstraints())
+                .subjects(major.getSubjects() == null ? Collections.emptyList() : major.getSubjects())
+                .requirementType(major.getRequirementType())
                 .historyScores(scores(major.getHistory(), sourceYear))
                 .build();
     }

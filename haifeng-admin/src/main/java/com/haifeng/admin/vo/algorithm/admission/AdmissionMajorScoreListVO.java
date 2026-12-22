@@ -10,6 +10,8 @@ public class AdmissionMajorScoreListVO {
     private String majorCode;
     private String majorName;
     private String educationLevel;
+    private List<String> subjects;
+    private String requirementType;
     private List<Object> history;
     private Boolean isDeleted;
 }

@@ -36,5 +36,10 @@ public class AdmissionMajorPageVO {
     private String description;
     private List<String> constraints;
 
+    /** 选科科目数组（V98）：明细级精确选科要求。 */
+    private List<String> subjects;
+    /** 选科要求类型（V98）：不限/2选1/3选1/必选1/必选2/必选3。 */
+    private String requirementType;
+
     private List<YearScoreVO> historyScores;
 }

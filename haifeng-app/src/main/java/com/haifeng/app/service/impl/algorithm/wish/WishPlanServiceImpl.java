@@ -197,18 +197,17 @@ public class WishPlanServiceImpl implements WishPlanService {
             throw new BusinessException(ResultCode.BAD_REQUEST,
                     "该专业组为「" + group.getSubjectType() + "」，与你的科类「" + userCategory + "」不符，不能填报");
         }
-        // 组内选科要求校验（与列表同口径）：3+3 的「不分文理」只放开科类，不代表选科无要求
-        SubjectMatchResult subjectMatch = subjectMatcher.match(gaokao, group);
-        if (!subjectMatch.isMatch()) {
-            throw new BusinessException(ResultCode.BAD_REQUEST,
-                    "选科要求不符，不能填报：" + subjectMatch.getReason());
-        }
-
-        // C7. 校验专业是否属于指定的专业组
+        // C7. 校验专业归属与选科要求（方案 A：精确到所选明细）
+        // 3+3 的「不分文理」只放开科类，不代表选科无要求
         for (AdmissionMajorScore ms : majorScores) {
             if (!ms.getGroupId().equals(dto.getGroupId())) {
                 throw new BusinessException(ResultCode.BAD_REQUEST,
                         "专业「" + ms.getMajorName() + "」不属于指定的专业组");
+            }
+            SubjectMatchResult subjectMatch = subjectMatcher.match(gaokao, ms);
+            if (!subjectMatch.isMatch()) {
+                throw new BusinessException(ResultCode.BAD_REQUEST,
+                        "专业「" + ms.getMajorName() + "」选科要求不符，不能填报：" + subjectMatch.getReason());
             }
         }
 

@@ -113,40 +113,46 @@ class AdmissionGroupServiceImplTest {
     }
 
     @Test
-    void importAcceptsTechnologyForZhejiangSubjectPool() {
+    void importWritesSubjectRequirementsToMajorDetail() {
         AdmissionImportDTO row = threePlusThreeRow("浙江", "物理,技术");
         when(provinceReformService.getReformModel(eq("浙江"), any())).thenReturn("3+3");
-        when(provinceReformService.getSubjectPool("浙江"))
-                .thenReturn(List.of("物理", "化学", "生物", "政治", "历史", "地理", "技术"));
         when(universityMapper.selectIdAndCityByName("测试大学"))
                 .thenReturn(University.builder().id(1L).name("测试大学").cityName("杭州").build());
         when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
         when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
         when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenReturn(transactionStatus);
-        ArgumentCaptor<AdmissionGroup> groupCaptor = ArgumentCaptor.forClass(AdmissionGroup.class);
-        when(admissionGroupMapper.insert(groupCaptor.capture())).thenAnswer(invocation -> {
+        when(admissionGroupMapper.insert(any(AdmissionGroup.class))).thenAnswer(invocation -> {
             invocation.<AdmissionGroup>getArgument(0).setId(100);
             return 1;
         });
+        ArgumentCaptor<AdmissionMajorScore> majorCaptor = ArgumentCaptor.forClass(AdmissionMajorScore.class);
+        when(admissionMajorScoreMapper.insert(majorCaptor.capture())).thenReturn(1);
 
         admissionGroupService.importData(buildExcel(row));
 
-        assertThat(groupCaptor.getValue().getSubjects()).containsExactly("物理", "技术");
+        assertThat(majorCaptor.getValue().getSubjects()).containsExactly("物理", "技术");
+        assertThat(majorCaptor.getValue().getRequirementType()).isEqualTo("2选1");
     }
 
     @Test
-    void importRejectsTechnologyOutsideZhejiang() {
+    void importAcceptsTechnologyOutsideZhejiang() {
         AdmissionImportDTO row = threePlusThreeRow("山东", "物理,技术");
         when(provinceReformService.getReformModel(eq("山东"), any())).thenReturn("3+3");
-        lenient().when(universityMapper.selectIdAndCityByName("测试大学"))
+        when(universityMapper.selectIdAndCityByName("测试大学"))
                 .thenReturn(University.builder().id(1L).name("测试大学").cityName("济南").build());
-        lenient().when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
-        lenient().when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+        when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+        when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenReturn(transactionStatus);
+        when(admissionGroupMapper.insert(any(AdmissionGroup.class))).thenAnswer(invocation -> {
+            invocation.<AdmissionGroup>getArgument(0).setId(100);
+            return 1;
+        });
+        ArgumentCaptor<AdmissionMajorScore> majorCaptor = ArgumentCaptor.forClass(AdmissionMajorScore.class);
+        when(admissionMajorScoreMapper.insert(majorCaptor.capture())).thenReturn(1);
 
-        assertThatThrownBy(() -> admissionGroupService.importData(buildExcel(row)))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("科目[技术]不合法，山东只允许：物理/化学/生物/政治/历史/地理/文科/理科");
-        verify(admissionGroupMapper, never()).insert(any(AdmissionGroup.class));
+        admissionGroupService.importData(buildExcel(row));
+
+        assertThat(majorCaptor.getValue().getSubjects()).containsExactly("物理", "技术");
     }
 
     private AdmissionImportDTO threePlusThreeRow(String province, String subjects) {

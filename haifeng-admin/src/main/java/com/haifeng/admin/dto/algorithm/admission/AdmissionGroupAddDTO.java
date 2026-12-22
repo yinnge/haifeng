@@ -4,7 +4,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
-import java.util.List;
 
 @Data
 public class AdmissionGroupAddDTO {
@@ -37,9 +36,6 @@ public class AdmissionGroupAddDTO {
 
     @Size(max = 100, message = "专业组名称不能超过100个字符")
     private String groupName;
-    private List<String> subjects;
-
-    @Size(max = 10, message = "选科要求类型不能超过10个字符")
-    private String requirementType;
+    /** 选科要求（subjects / requirementType）由专业明细维护，专业组取并集展示，不接受手工写入。 */
     private String description;
 }

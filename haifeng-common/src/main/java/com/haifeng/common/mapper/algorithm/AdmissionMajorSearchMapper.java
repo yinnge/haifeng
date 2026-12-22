@@ -18,13 +18,15 @@ import static com.haifeng.common.mapper.algorithm.AdmissionGroupMapper.APP_GROUP
 import static com.haifeng.common.mapper.algorithm.AdmissionGroupMapper.APP_GROUP_FILTER_JOIN;
 import static com.haifeng.common.mapper.algorithm.AdmissionGroupMapper.APP_GROUP_FROM;
 import static com.haifeng.common.mapper.algorithm.AdmissionGroupMapper.APP_GROUP_JOIN_IF_NEEDED;
+import static com.haifeng.common.mapper.algorithm.AdmissionGroupMapper.APP_MAJOR_SUBJECT_MATCH;
 
 @Mapper
 public interface AdmissionMajorSearchMapper {
 
     // 每条明细只占一行，且必须由当前明细同时满足目录与限制条件。
     String APP_MAJOR_FROM = APP_GROUP_FROM + " JOIN t_admission_major_score m ON m.group_id = g.id ";
-    String APP_MAJOR_WHERE = APP_GROUP_BASE_WHERE + APP_DETAIL_MATCH;
+    // 专业优先：每条明细必须由当前行 m 自身满足选科要求，不用组级 EXISTS 放宽。
+    String APP_MAJOR_WHERE = APP_GROUP_BASE_WHERE + APP_DETAIL_MATCH + APP_MAJOR_SUBJECT_MATCH;
 
     // 只投影来源年份的实际录取人数和计划招生人数，不传输 history；排序使用计划人数。
     String APP_MAJOR_SELECT = """

@@ -17,5 +17,7 @@ public class AdmissionMajorScoreQueryDTO extends BasePageQueryDTO {
     private String majorName;
 
     private String educationLevel;
+    /** 选科要求类型筛选（明细级）。 */
+    private String requirementType;
     private Boolean isDeleted;
 }

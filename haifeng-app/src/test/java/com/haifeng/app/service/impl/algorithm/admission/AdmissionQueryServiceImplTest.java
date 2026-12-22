@@ -518,8 +518,6 @@ class AdmissionQueryServiceImplTest {
     @Test
     void resolvesCategoryAndOnlyKnownSubjectsForEachReformModel() {
         ArgumentCaptor<AdmissionGroupCriteria> criteria = ArgumentCaptor.forClass(AdmissionGroupCriteria.class);
-        when(provinceReformService.getSubjectPool("浙江"))
-                .thenReturn(List.of("物理", "化学", "生物", "政治", "历史", "地理", "技术"));
 
         when(archiveResolver.resolve(any(), anyShort())).thenReturn(MemberGaokao.builder().gaokaoProvince("山西")
                 .gaokaoYear((short) 2026).score(534).reformModel("3+1+2").subjectType("历史").build());
@@ -536,11 +534,11 @@ class AdmissionQueryServiceImplTest {
                 .containsExactly(List.of("历史类", "不分文理"), List.of("不分文理"), List.of("文科", "不分文理"));
         assertThat(criteria.getAllValues()).extracting(AdmissionGroupCriteria::getUserSubjects)
                 .containsExactly("{历史}", "{化学}", "{历史,政治,地理,文科}");
-        // 浙江科目池含「技术」，供 SQL 校验组内选科要求的科目合法性
+        // 科目池统一 7 门含「技术」，全省份适用
         assertThat(criteria.getAllValues()).extracting(AdmissionGroupCriteria::getGroupSubjects)
-                .containsExactly("{物理,化学,生物,政治,历史,地理}",
+                .containsExactly("{物理,化学,生物,政治,历史,地理,技术}",
                         "{物理,化学,生物,政治,历史,地理,技术}",
-                        "{物理,化学,生物,政治,历史,地理}");
+                        "{物理,化学,生物,政治,历史,地理,技术}");
     }
 
     @Test
@@ -551,13 +549,13 @@ class AdmissionQueryServiceImplTest {
         majorDto.setSize(10);
         AdmissionGroup group = group(1, 2026);
         group.setSubjectType("物理类");
-        group.setSubjects(List.of("政治"));
-        group.setRequirementType("必选1");
         when(groupMapper.selectById(1)).thenReturn(group);
+        when(majorMapper.selectList(any())).thenReturn(List.of(
+                AdmissionMajorScore.builder().id(1).groupId(1).majorCode("A1")
+                        .subjects(List.of("政治")).requirementType("必选1").build()));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.pageMajors(majorDto))
                 .isInstanceOf(com.haifeng.common.exception.BusinessException.class);
-        verify(majorMapper, never()).selectList(any());
     }
 
     @Test
@@ -572,11 +570,10 @@ class AdmissionQueryServiceImplTest {
         AdmissionGroup group = group(1, 2026);
         group.setProvince("浙江");
         group.setSubjectType("不分文理");
-        group.setSubjects(List.of("化学", "技术"));
-        group.setRequirementType("必选2");
         when(groupMapper.selectById(1)).thenReturn(group);
         when(majorMapper.selectList(any())).thenReturn(List.of(
-                AdmissionMajorScore.builder().id(1).groupId(1).majorCode("A1").build()));
+                AdmissionMajorScore.builder().id(1).groupId(1).majorCode("A1")
+                        .subjects(List.of("化学", "技术")).requirementType("必选2").build()));
         when(constraintMatcher.matchConstraints(any(MemberGaokao.class))).thenReturn(List.of());
         when(safetyService.buildBatchContext(any(MemberGaokao.class), any())).thenReturn(null);
         when(safetyService.calculateMajorSafety(any(), any(), any(), any(), any(), any()))
