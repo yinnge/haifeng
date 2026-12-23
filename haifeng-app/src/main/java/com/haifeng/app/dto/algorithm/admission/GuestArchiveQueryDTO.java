@@ -30,10 +30,15 @@ public class GuestArchiveQueryDTO extends BasePageQueryDTO {
     @Max(value = 2100, message = "高考年份不合法")
     private Short gaokaoYear;
 
-    /** 高考总分（上限留到 1000，兼容海南等 900 分制省份） */
+    /** 高考文化总分（不含政策性照顾加分；上限留到 1000，兼容海南等 900 分制省份） */
     @Min(value = 0, message = "高考总分不能小于0")
     @Max(value = 1000, message = "高考总分不合法")
     private Integer score;
+
+    /** 政策性照顾加分（默认 0；线差按含加分总分口径） */
+    @Min(value = 0, message = "政策加分不能小于0")
+    @Max(value = 50, message = "政策加分不能大于50")
+    private Integer policyBonus;
 
     /** 位次 */
     @Min(value = 0, message = "位次不能小于0")

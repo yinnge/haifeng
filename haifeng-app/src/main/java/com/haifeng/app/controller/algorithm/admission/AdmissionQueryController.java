@@ -87,6 +87,12 @@ public class AdmissionQueryController {
         return R.ok(admissionQueryService.constraintFilterOptions());
     }
 
+    /** 招生类型筛选下拉选项：启用中的字典值，按 sort_order 升序。 */
+    @GetMapping("/plan-type-options")
+    public R<List<String>> planTypeOptions() {
+        return R.ok(admissionQueryService.planTypeOptions());
+    }
+
     /**
      * 查询当前登录用户收藏的专业组（带档案计算的安全系数，按收藏时间倒序）。
      * 免筛选条件；档案以服务端为准，游客参数仅作兜底。需登录。

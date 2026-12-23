@@ -19,6 +19,7 @@ public class AdmissionGroupDetailVO {
     private String enrollmentCode;
     private String groupCode;
     private String groupName;
+    private String planType;
     private List<String> subjects;
     private String requirementType;
     private String description;

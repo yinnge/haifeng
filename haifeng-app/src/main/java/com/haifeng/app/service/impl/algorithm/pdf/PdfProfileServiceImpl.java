@@ -6,6 +6,7 @@ import com.haifeng.app.dto.algorithm.pdf.PdfProfileDTO;
 import com.haifeng.app.service.algorithm.pdf.PdfProfileService;
 import com.haifeng.app.vo.algorithm.pdf.PdfProfileVO;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
+import com.haifeng.common.enums.GaokaoProfileEnums;
 import com.haifeng.common.mapper.algorithm.MemberGaokaoMapper;
 import com.haifeng.common.util.SnowflakeIdGenerator;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +40,7 @@ public class PdfProfileServiceImpl implements PdfProfileService {
     @Override
     @Transactional
     public void saveProfile(Long memberId, PdfProfileDTO dto) {
+        GaokaoProfileEnums.validate("political_review_status", dto.getPoliticalReviewStatus());
         MemberGaokao archive = selectByMemberId(memberId);
         OffsetDateTime now = OffsetDateTime.now();
         if (archive == null) {
@@ -70,6 +72,10 @@ public class PdfProfileServiceImpl implements PdfProfileService {
                     .set(MemberGaokao::getAcceptRelocation, dto.getAcceptRelocation())
                     .set(MemberGaokao::getRejectedIndustries, dto.getRejectedIndustries())
                     .set(MemberGaokao::getRejectedDirections, dto.getRejectedDirections())
+                    .set(MemberGaokao::getIntendedMajor, dto.getIntendedMajor())
+                    .set(MemberGaokao::getTargetCity, dto.getTargetCity())
+                    .set(MemberGaokao::getBudgetTotal, dto.getBudgetTotal())
+                    .set(MemberGaokao::getAcceptAbroad, dto.getAcceptAbroad())
                     .set(MemberGaokao::getUpdatedAt, now);
             memberGaokaoMapper.update(null, wrapper);
             log.info("更新 PDF 档案成功: memberId={}, archiveId={}", memberId, archive.getId());
@@ -99,6 +105,10 @@ public class PdfProfileServiceImpl implements PdfProfileService {
         entity.setAcceptRelocation(dto.getAcceptRelocation());
         entity.setRejectedIndustries(dto.getRejectedIndustries());
         entity.setRejectedDirections(dto.getRejectedDirections());
+        entity.setIntendedMajor(dto.getIntendedMajor());
+        entity.setTargetCity(dto.getTargetCity());
+        entity.setBudgetTotal(dto.getBudgetTotal());
+        entity.setAcceptAbroad(dto.getAcceptAbroad());
     }
 
     private PdfProfileVO toVO(MemberGaokao entity) {
@@ -118,6 +128,10 @@ public class PdfProfileServiceImpl implements PdfProfileService {
         vo.setAcceptRelocation(entity.getAcceptRelocation());
         vo.setRejectedIndustries(entity.getRejectedIndustries());
         vo.setRejectedDirections(entity.getRejectedDirections());
+        vo.setIntendedMajor(entity.getIntendedMajor());
+        vo.setTargetCity(entity.getTargetCity());
+        vo.setBudgetTotal(entity.getBudgetTotal());
+        vo.setAcceptAbroad(entity.getAcceptAbroad());
         return vo;
     }
 }

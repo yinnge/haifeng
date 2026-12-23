@@ -69,6 +69,7 @@ public class GuestArchiveResolver {
                 .gaokaoYear(unifiedYear)
                 .gaokaoProvince(dto.getGaokaoProvince())
                 .score(dto.getScore())
+                .policyBonus(dto.getPolicyBonus())
                 .rank(dto.getRank())
                 .subjectType(dto.getSubjectType())
                 .secondSubjectType(dto.getSecondSubjectType())
@@ -76,9 +77,10 @@ public class GuestArchiveResolver {
                 .batchLineScore(dto.getBatchLineScore())
                 .build();
 
-        // 线上分差：与档案入库时的计算口径保持一致（总分 - 批次省控线）
+        // 线上分差：与档案入库时的计算口径保持一致（含加分总分 - 批次省控线）
         if (dto.getBatchLineScore() != null) {
-            guest.setScoreAboveLine(dto.getScore() - dto.getBatchLineScore());
+            int bonus = dto.getPolicyBonus() != null ? dto.getPolicyBonus() : 0;
+            guest.setScoreAboveLine(dto.getScore() + bonus - dto.getBatchLineScore());
         }
 
         // 改革模式不入参：由省份 + 统一年份在服务端推导，避免前端与 DB 口径不一致

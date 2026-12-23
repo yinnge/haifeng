@@ -71,8 +71,8 @@ public class ScoreLineServiceImpl implements ScoreLineService {
         if (dto.getRankLine() != null) {
             params.put("rankLine", dto.getRankLine());
         }
-        if (StringUtils.hasText(dto.getCaliber())) {
-            params.put("caliber", dto.getCaliber().trim());
+        if (StringUtils.hasText(dto.getRemark())) {
+            params.put("remark", dto.getRemark().trim());
         }
 
         IPage<ScoreLine> resultPage = scoreLineMapper.selectPageCustom(page, params);
@@ -114,7 +114,7 @@ public class ScoreLineServiceImpl implements ScoreLineService {
                 deleted.setLineType(lineType);
                 deleted.setScore(dto.getScore());
                 deleted.setRankLine(dto.getRankLine());
-                deleted.setCaliber(trimToNull(dto.getCaliber()));
+                deleted.setRemark(trimToNull(dto.getRemark()));
                 deleted.setIsDeleted(false);
                 scoreLineMapper.updateByIdCustom(deleted);
                 log.info("恢复已删除的分数线记录，id={}", deletedId);
@@ -130,7 +130,7 @@ public class ScoreLineServiceImpl implements ScoreLineService {
                 .lineType(lineType)
                 .score(dto.getScore())
                 .rankLine(dto.getRankLine())
-                .caliber(trimToNull(dto.getCaliber()))
+                .remark(trimToNull(dto.getRemark()))
                 .isDeleted(false)
                 .build();
 
@@ -174,7 +174,7 @@ public class ScoreLineServiceImpl implements ScoreLineService {
         existing.setLineType(lineType);
         existing.setScore(dto.getScore());
         existing.setRankLine(dto.getRankLine());
-        existing.setCaliber(trimToNull(dto.getCaliber()));
+        existing.setRemark(trimToNull(dto.getRemark()));
 
         int rows = scoreLineMapper.updateById(existing);
         if (rows == 0) {
@@ -293,7 +293,7 @@ public class ScoreLineServiceImpl implements ScoreLineService {
             dto.setProvince(trimToNull(dto.getProvince()));
             dto.setSubjectType(trimToNull(dto.getSubjectType()));
             dto.setLineType(trimToNull(dto.getLineType()));
-            dto.setCaliber(trimToNull(dto.getCaliber()));
+            dto.setRemark(trimToNull(dto.getRemark()));
         }
 
         if (dataList.size() > 1000) {
@@ -373,8 +373,8 @@ public class ScoreLineServiceImpl implements ScoreLineService {
                 if (errors.size() >= MAX_ERROR_DISPLAY) break;
                 continue;
             }
-            if (dto.getCaliber() != null && dto.getCaliber().length() > 20) {
-                errors.add("第" + rowNum + "行: 分数线口径长度不能超过20");
+            if (dto.getRemark() != null && dto.getRemark().length() > 200) {
+                errors.add("第" + rowNum + "行: 备注长度不能超过200");
                 if (errors.size() >= MAX_ERROR_DISPLAY) break;
                 continue;
             }
@@ -434,7 +434,7 @@ public class ScoreLineServiceImpl implements ScoreLineService {
                         .lineType(dto.getLineType())
                         .score(dto.getScore())
                         .rankLine(dto.getRankLine())
-                        .caliber(dto.getCaliber())
+                        .remark(dto.getRemark())
                         .isDeleted(false)
                         .build();
                 scoreLineMapper.insert(entity);
@@ -492,8 +492,8 @@ public class ScoreLineServiceImpl implements ScoreLineService {
             e.setRankLine(dto.getRankLine());
             changed = true;
         }
-        if (!StringUtils.hasText(e.getCaliber()) && StringUtils.hasText(dto.getCaliber())) {
-            e.setCaliber(dto.getCaliber());
+        if (!StringUtils.hasText(e.getRemark()) && StringUtils.hasText(dto.getRemark())) {
+            e.setRemark(dto.getRemark());
             changed = true;
         }
         return changed;
@@ -508,7 +508,7 @@ public class ScoreLineServiceImpl implements ScoreLineService {
         vo.setLineType(entity.getLineType());
         vo.setScore(entity.getScore());
         vo.setRankLine(entity.getRankLine());
-        vo.setCaliber(entity.getCaliber());
+        vo.setRemark(entity.getRemark());
         vo.setIsDeleted(entity.getIsDeleted());
         return vo;
     }
@@ -522,7 +522,7 @@ public class ScoreLineServiceImpl implements ScoreLineService {
         vo.setLineType(entity.getLineType());
         vo.setScore(entity.getScore());
         vo.setRankLine(entity.getRankLine());
-        vo.setCaliber(entity.getCaliber());
+        vo.setRemark(entity.getRemark());
         vo.setIsDeleted(entity.getIsDeleted());
         vo.setCreatedAt(entity.getCreatedAt());
         vo.setUpdatedAt(entity.getUpdatedAt());

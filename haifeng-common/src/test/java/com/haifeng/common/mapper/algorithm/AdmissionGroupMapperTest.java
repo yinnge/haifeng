@@ -115,7 +115,23 @@ class AdmissionGroupMapperTest {
 
         String empty = sql(boundSql("countByCondition", criteriaBuilder().catalogMajorIds(List.of()).build()));
         assertThat(empty).startsWith("SELECT COUNT(*) FROM t_admission_group g")
-                .doesNotContain("selected_catalog_major", "t_admission_major_score");
+                .doesNotContain("selected_catalog_major");
+    }
+
+    @Test
+    void planTypesFilterUsesArrayBindingAcrossPageCandidatesAndCount() {
+        AdmissionGroupCriteria criteria = criteriaBuilder().planTypes(List.of("国家专项", "地方专项")).build();
+        for (String statement : List.of("countByCondition", "selectCandidatesByCondition", "selectPageByCondition")) {
+            BoundSql query = boundSql(statement, criteria);
+            assertThat(sql(query)).contains("g.plan_type = ANY(?)");
+            assertThat(query.getParameterMappings().stream()
+                    .filter(mapping -> mapping.getProperty().equals("criteria.planTypes"))
+                    .map(mapping -> mapping.getTypeHandler() instanceof StringListTypeHandler)
+                    .toList())
+                    .containsExactly(true);
+        }
+        assertThat(sql(boundSql("countByCondition", criteriaBuilder().build())))
+                .doesNotContain("g.plan_type");
     }
 
     @Test

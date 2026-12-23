@@ -30,7 +30,7 @@ public class PdfProfileVO {
     private String otherHealthConditions;
 
     /**
-     * 政审情况
+     * 政审情况（合格/不合格/未政审）
      */
     private String politicalReviewStatus;
 
@@ -45,9 +45,9 @@ public class PdfProfileVO {
     private String familyResources;
 
     /**
-     * 学费承受度
+     * 学费承受度（元/年）
      */
-    private String tuitionAffordability;
+    private Integer tuitionAffordability;
 
     /**
      * 是否接受基层岗位
@@ -83,4 +83,16 @@ public class PdfProfileVO {
      * 排斥方向（可为空）
      */
     private String rejectedDirections;
+
+    /** 意向专业（AI 推荐核心输入） */
+    private String intendedMajor;
+
+    /** 意向城市 */
+    private String targetCity;
+
+    /** 四年总预算（元） */
+    private Integer budgetTotal;
+
+    /** 是否接受出国（决定是否推荐中外合作） */
+    private Boolean acceptAbroad;
 }

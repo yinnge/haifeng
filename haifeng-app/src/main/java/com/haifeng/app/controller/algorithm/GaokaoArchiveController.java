@@ -59,7 +59,8 @@ public class GaokaoArchiveController {
      * @param province    省份
      * @param year        年份
      * @param subjectType 科类（物理类/历史类/理科/文科）
-     * @param score       分数
+     * @param score       文化分（不含政策性照顾加分）
+     * @param policyBonus 政策性照顾加分（可选，默认 0；一分一段表按含加分总分查询）
      */
     @GetMapping("/rank")
     public R<ScoreRankVO> getRank(
@@ -70,8 +71,11 @@ public class GaokaoArchiveController {
             @RequestParam @NotBlank(message = "科类不能为空") String subjectType,
             @RequestParam @NotNull(message = "分数不能为空")
             @Min(value = 0, message = "分数不能小于0")
-            @Max(value = 1000, message = "分数不合法") Integer score) {
-        return R.ok(gaokaoArchiveService.getRank(province, year, subjectType, score));
+            @Max(value = 1000, message = "分数不合法") Integer score,
+            @RequestParam(required = false)
+            @Min(value = 0, message = "政策加分不能小于0")
+            @Max(value = 50, message = "政策加分不能大于50") Integer policyBonus) {
+        return R.ok(gaokaoArchiveService.getRank(province, year, subjectType, score, policyBonus));
     }
 
     /**

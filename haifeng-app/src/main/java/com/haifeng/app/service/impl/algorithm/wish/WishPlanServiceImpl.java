@@ -323,6 +323,7 @@ public class WishPlanServiceImpl implements WishPlanService {
                         .enrollmentCode(group.getEnrollmentCode())
                         .groupCode(group.getGroupCode())
                         .groupName(group.getGroupName())
+                        .planType(group.getPlanType())
                         .subjects(group.getSubjects())
                         .requirementType(group.getRequirementType())
                         .description(group.getDescription())
@@ -1017,6 +1018,7 @@ public class WishPlanServiceImpl implements WishPlanService {
                     .groupSortOrder(g.getGroupSortOrder())
                     .groupCode(g.getGroupCode())
                     .groupName(g.getGroupName())
+                    .planType(g.getPlanType())
                     .exportableMajors(exportableMajors)
                     .cityEnrichment(cityEnrichment)
                     .build());
@@ -1091,7 +1093,7 @@ public class WishPlanServiceImpl implements WishPlanService {
                 .planProvince(gaokao.getGaokaoProvince())
                 .reformModel(gaokao.getReformModel())
                 .planBatch(gaokao.getBatch())
-                .userScore(gaokao.getScore())
+                .userScore(gaokao.effectiveTotalScore())
                 .userRank(gaokao.getRank())
                 .boLimit(0).chongLimit(0).wenLimit(0).baoLimit(0).dieLimit(0)
                 .build();
@@ -1157,6 +1159,7 @@ public class WishPlanServiceImpl implements WishPlanService {
                 .nature(snap.getNature())
                 .groupCode(snap.getGroupCode())
                 .groupName(snap.getGroupName())
+                .planType(snap.getPlanType())
                 .enrollmentCode(snap.getEnrollmentCode())
                 .year(snap.getYear())
                 .province(snap.getProvince())
@@ -1214,9 +1217,10 @@ public class WishPlanServiceImpl implements WishPlanService {
                 || category == null || gaokao.getGaokaoYear() == null) {
             return null;
         }
+        // 一分一段表按含政策性照顾加分的投档总分排序
         return scoreRankMapper.selectDensity(
                 gaokao.getGaokaoProvince(), gaokao.getGaokaoYear(),
-                category, gaokao.getScore());
+                category, gaokao.effectiveTotalScore());
     }
 
     private ProvinceConfig queryProvinceConfig(MemberGaokao gaokao) {

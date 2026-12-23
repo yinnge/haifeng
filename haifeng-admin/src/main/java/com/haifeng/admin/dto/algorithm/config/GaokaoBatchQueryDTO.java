@@ -18,17 +18,8 @@ public class GaokaoBatchQueryDTO extends BasePageQueryDTO {
     @Max(value = 2100, message = "年份不能超过2100")
     private Short year;
 
-    @Size(max = 30, message = "批次编码长度不能超过30")
-    private String batchCode;
-
-    @Size(max = 10, message = "批次分段长度不能超过10")
-    private String stage;
-
     @Size(max = 50, message = "批次名称长度不能超过50")
     private String batchName;
-
-    @Size(max = 20, message = "志愿模式长度不能超过20")
-    private String volunteerMode;
 
     @Size(max = 30, message = "资格线类型长度不能超过30")
     private String eligibilityLineType;

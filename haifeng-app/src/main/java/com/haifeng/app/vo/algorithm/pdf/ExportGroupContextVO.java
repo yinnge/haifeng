@@ -45,6 +45,9 @@ public class ExportGroupContextVO {
     /** 专业组名称 */
     private String groupName;
 
+    /** 招生类型（中文，普通值不展示） */
+    private String planType;
+
     /** 该组下可导出的专业列表（is_exported=true，按 major_sort_order 升序） */
     private List<WishExportMajorVO> exportableMajors;
 

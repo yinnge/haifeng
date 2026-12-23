@@ -81,6 +81,7 @@ class AdmissionQueryServiceImplTest {
     @Mock private SafetyComputeLock safetyComputeLock;
     @Mock private AdmissionMajorSearchPager majorSearchPager;
     @Mock private AdmissionConstraintFilters constraintFilters;
+    @Mock private com.haifeng.common.mapper.algorithm.PlanTypeDictMapper planTypeDictMapper;
     @Mock private AdmissionGroupConfigService admissionGroupConfigService;
     @Mock private SubjectEvaluationMapper subjectEvaluationMapper;
     @Mock private com.haifeng.common.service.algorithm.ProvinceReformService provinceReformService;
@@ -99,7 +100,7 @@ class AdmissionQueryServiceImplTest {
                 constraintMatcher, batchAliasResolver, groupSafetyCache, computeExecutor,
                 safetyComputeLock, new AdmissionHistory(new ObjectMapper()), majorSearchPager,
                 new AdmissionSubjectFilters(subjectMatcher, provinceReformService),
-                constraintFilters,
+                constraintFilters, new AdmissionPlanTypeFilters(planTypeDictMapper),
                 admissionGroupConfigService, subjectEvaluationMapper, provinceReformService);
         lenient().when(provinceReformService.getSubjectPool(any()))
                 .thenReturn(com.haifeng.common.service.algorithm.ProvinceReformService.DEFAULT_SUBJECT_POOL);
@@ -396,8 +397,9 @@ class AdmissionQueryServiceImplTest {
                 .startYear((short) 2022).endYear((short) 2026)
                 .subjectCategories(List.of("物理类", "不分文理"))
                 .userSubjects("{物理,化学,生物,理科}")
-                .groupSubjects("{物理,化学,生物,政治,历史,地理}").sort(sort)
-                .requiredSubjects(List.of()).includeConstraintNames(List.of()).excludeConstraintNames(List.of()).build();
+                .groupSubjects("{物理,化学,生物,政治,历史,地理,技术}").sort(sort)
+                .requiredSubjects(List.of()).includeConstraintNames(List.of()).excludeConstraintNames(List.of())
+                .planTypes(List.of()).build();
     }
 
     private static GroupSafetyCache.CachedSafety exact(String level) {

@@ -18,6 +18,8 @@ public class AdmissionGroupListVO {
     private String enrollmentCode;
     private String groupCode;
     private String groupName;
+    /** 招生类型（历史数据可为空，Admin 端显示未分类） */
+    private String planType;
     private List<String> subjects;
     private String requirementType;
     private Integer majorCount;

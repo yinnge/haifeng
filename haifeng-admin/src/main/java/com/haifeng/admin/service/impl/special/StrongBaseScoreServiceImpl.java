@@ -20,11 +20,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import java.util.List;
+import java.util.Set;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class StrongBaseScoreServiceImpl implements StrongBaseScoreService {
+
+    private static final Set<String> ALLOWED_SUBJECT_TYPES = Set.of(
+            "物理类", "历史类", "文科", "理科", "不分文理");
 
     private final StrongBaseScoreMapper strongBaseScoreMapper;
 
@@ -90,7 +94,8 @@ public class StrongBaseScoreServiceImpl implements StrongBaseScoreService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void add(StrongBaseScoreAddDTO dto) {
-        if (strongBaseScoreMapper.countByUnique(dto.getUniversityId(), dto.getYear(), dto.getProvince(), dto.getSubjectType(), dto.getMajorName()) > 0) {
+        String subjectType = validateSubjectType(dto.getSubjectType());
+        if (strongBaseScoreMapper.countByUnique(dto.getUniversityId(), dto.getYear(), dto.getProvince(), subjectType, dto.getMajorName()) > 0) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "该强基计划数据已存在");
         }
         StrongBaseScore entity = StrongBaseScore.builder()
@@ -99,7 +104,7 @@ public class StrongBaseScoreServiceImpl implements StrongBaseScoreService {
                 .universityName(dto.getUniversityName())
                 .year(dto.getYear())
                 .province(dto.getProvince())
-                .subjectType(dto.getSubjectType())
+                .subjectType(subjectType)
                 .majorName(dto.getMajorName())
                 .majorCode(dto.getMajorCode())
                 .entryScore(dto.getEntryScore())
@@ -130,19 +135,20 @@ public class StrongBaseScoreServiceImpl implements StrongBaseScoreService {
         if (entity == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "强基计划数据不存在");
         }
+        String subjectType = validateSubjectType(dto.getSubjectType());
         boolean keyChanged = !Objects.equals(entity.getUniversityId(), dto.getUniversityId())
                 || !Objects.equals(entity.getYear(), dto.getYear())
                 || !Objects.equals(entity.getProvince(), dto.getProvince())
-                || !Objects.equals(entity.getSubjectType(), dto.getSubjectType())
+                || !Objects.equals(entity.getSubjectType(), subjectType)
                 || !Objects.equals(entity.getMajorName(), dto.getMajorName());
-        if (keyChanged && strongBaseScoreMapper.countByUniqueExclude(dto.getUniversityId(), dto.getYear(), dto.getProvince(), dto.getSubjectType(), dto.getMajorName(), id) > 0) {
+        if (keyChanged && strongBaseScoreMapper.countByUniqueExclude(dto.getUniversityId(), dto.getYear(), dto.getProvince(), subjectType, dto.getMajorName(), id) > 0) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "该强基计划数据已存在");
         }
         entity.setUniversityId(dto.getUniversityId());
         entity.setUniversityName(dto.getUniversityName());
         entity.setYear(dto.getYear());
         entity.setProvince(dto.getProvince());
-        entity.setSubjectType(dto.getSubjectType());
+        entity.setSubjectType(subjectType);
         entity.setMajorName(dto.getMajorName());
         if (dto.getMajorCode() != null) entity.setMajorCode(dto.getMajorCode());
         if (dto.getEntryScore() != null) entity.setEntryScore(dto.getEntryScore());
@@ -194,5 +200,20 @@ public class StrongBaseScoreServiceImpl implements StrongBaseScoreService {
         }
         strongBaseScoreMapper.deleteByIds(ids);
         log.info("批量删除强基计划数据: count={}", ids.size());
+    }
+
+    private String validateSubjectType(String raw) {
+        String subjectType = raw == null ? null : raw.trim();
+        if (subjectType == null || subjectType.isEmpty()) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "科类不能为空");
+        }
+        if ("综合改革".equals(subjectType)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "科类请使用「不分文理」，不再使用「综合改革」");
+        }
+        if (!ALLOWED_SUBJECT_TYPES.contains(subjectType)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST,
+                    "科类[" + subjectType + "]不合法，只允许：物理类/历史类/文科/理科/不分文理");
+        }
+        return subjectType;
     }
 }

@@ -66,6 +66,10 @@ public class AdmissionGroupQueryDTO extends GuestArchiveQueryDTO {
     @Size(max = 100, message = "专业组名称不能超过100字")
     private String groupName;
 
+    /** 招生类型（字典中文值），多选时同一字段内任一命中（OR），与其他条件 AND。 */
+    @Size(min = 1, max = 50, message = "招生类型须选择1到50项；不筛选时省略该参数")
+    private List<@NotBlank(message = "招生类型不能为空") @Size(max = 50, message = "招生类型不能超过50字") String> planTypes;
+
     @Size(max = 30, message = "招生代码不能超过30字")
     private String enrollmentCode;
 

@@ -50,7 +50,7 @@ public class BatchLineResolver {
      *
      * @param province    省份
      * @param subjectType 科类（物理类/历史类/理科/文科/不分文理，见 SubjectCategoryUtil）
-     * @param batch       批次（批次名称或批次编码）
+     * @param batch       批次名称（与专业组/档案中的中文批次名一致）
      * @param year        目标年份
      * @return 命中的分数线；全部缺失返回 null
      */
@@ -86,8 +86,7 @@ public class BatchLineResolver {
             List<GaokaoBatch> batches = gaokaoBatchMapper.selectList(
                     new LambdaQueryWrapper<GaokaoBatch>()
                             .eq(GaokaoBatch::getProvince, province)
-                            .and(w -> w.eq(GaokaoBatch::getBatchName, batch)
-                                    .or().eq(GaokaoBatch::getBatchCode, batch))
+                            .eq(GaokaoBatch::getBatchName, batch)
                             .select(GaokaoBatch::getYear, GaokaoBatch::getEligibilityLineType));
             if (batches != null && !batches.isEmpty()) {
                 Set<String> lineTypes = batches.stream()

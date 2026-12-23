@@ -8,6 +8,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 /**
  * 高考档案详情 VO
@@ -24,8 +25,11 @@ public class GaokaoArchiveVO {
     // ========== 高考基本信息 ==========
     private Short gaokaoYear;
     private String gaokaoProvince;
+    /** 文化总分（不含政策性照顾加分） */
     private Integer score;
+    private Integer policyBonus;
     private Integer rank;
+    private String rankSource;
 
     // ========== 改革模式 ==========
     private String reformModel;
@@ -38,7 +42,7 @@ public class GaokaoArchiveVO {
     // ========== 各科成绩 ==========
     private Integer scoreChinese;
     private Integer scoreMath;
-    private Integer scoreEnglish;
+    private Integer scoreForeignLanguage;
     private Integer scorePhysics;
     private Integer scoreChemistry;
     private Integer scoreBiology;
@@ -50,13 +54,18 @@ public class GaokaoArchiveVO {
 
     // ========== 外语语种 ==========
     private String foreignLanguage;
+    private String oralExamLevel;
 
     // ========== 身体视觉条件 ==========
+    private String visionType;
     private Boolean isColorBlind;
     private Boolean isColorWeak;
+    private Boolean isSingleColorRecognizable;
     private BigDecimal visionLeft;
     private BigDecimal visionRight;
     private Boolean hasSmellDisorder;
+    private String hearing;
+    private String infectiousDisease;
 
     // ========== 身体指标 ==========
     private Integer heightCm;
@@ -65,12 +74,24 @@ public class GaokaoArchiveVO {
     private Boolean hasTattoo;
     private Boolean hasScar;
     private Boolean hasStutter;
+    private BigDecimal fitness50m;
+    private BigDecimal fitnessLongJump;
+    private BigDecimal fitness1000m;
+    private Integer fitnessPullup;
 
     // ========== 身份条件 ==========
     private Boolean isFreshGraduate;
+    private String ethnicity;
+    private LocalDate birthDate;
+    private String maritalStatus;
     private String politicalStatus;
     private String householdType;
     private Boolean isPovertyCounty;
+    private String householdCountyCode;
+    private String schoolCountyCode;
+    private Integer localStudyYears;
+    private Boolean guardianHouseholdSame;
+    private String specialPlanSignupStatus;
 
     // ========== 批次与线差 ==========
     private String batch;
@@ -90,9 +111,13 @@ public class GaokaoArchiveVO {
     private Boolean acceptRelocation;
     private String interestDirection;
     private String rejectedIndustries;
-    private String tuitionAffordability;
+    private Integer tuitionAffordability;
     private Boolean stayInProvince;
     private String familyResources;
     private String careerDevPath;
     private String rejectedDirections;
+    private String intendedMajor;
+    private String targetCity;
+    private Integer budgetTotal;
+    private Boolean acceptAbroad;
 }

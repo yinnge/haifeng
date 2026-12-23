@@ -526,7 +526,8 @@ public class PdfReportServiceImpl implements PdfReportService {
             if (memberProfile != null) {
                 com.fasterxml.jackson.databind.node.ObjectNode memberNode = objectMapper.createObjectNode();
                 if (memberProfile.getProvince() != null) memberNode.put("省份", memberProfile.getProvince());
-                if (memberProfile.getScore() != null) memberNode.put("总分", memberProfile.getScore());
+                if (memberProfile.getScore() != null) memberNode.put("总分",
+                        memberProfile.getScore() + (memberProfile.getPolicyBonus() != null ? memberProfile.getPolicyBonus() : 0));
                 if (memberProfile.getRank() != null) memberNode.put("位次", memberProfile.getRank());
                 if (memberProfile.getSubjectType() != null) memberNode.put("选科", memberProfile.getSubjectType());
 
@@ -572,11 +573,36 @@ public class PdfReportServiceImpl implements PdfReportService {
 
                 if (memberProfile.getInterestDirection() != null) memberNode.put("兴趣倾向", memberProfile.getInterestDirection());
                 if (memberProfile.getRejectedIndustries() != null) memberNode.put("排斥行业", memberProfile.getRejectedIndustries());
-                if (memberProfile.getTuitionAffordability() != null) memberNode.put("学费承受度", memberProfile.getTuitionAffordability());
+                if (memberProfile.getTuitionAffordability() != null) memberNode.put("学费承受度(元/年)", memberProfile.getTuitionAffordability());
                 if (Boolean.TRUE.equals(memberProfile.getStayInProvince())) memberNode.put("留本省", "是");
                 if (memberProfile.getFamilyResources() != null) memberNode.put("家庭资源", memberProfile.getFamilyResources());
                 if (memberProfile.getCareerDevPath() != null) memberNode.put("发展定位", memberProfile.getCareerDevPath());
                 if (memberProfile.getRejectedDirections() != null) memberNode.put("排斥方向", memberProfile.getRejectedDirections());
+
+                // AI 推荐核心输入与新增硬条件（仅在有值时传给 AI）
+                if (memberProfile.getIntendedMajor() != null) memberNode.put("意向专业", memberProfile.getIntendedMajor());
+                if (memberProfile.getTargetCity() != null) memberNode.put("意向城市", memberProfile.getTargetCity());
+                if (memberProfile.getBudgetTotal() != null) memberNode.put("四年总预算(元)", memberProfile.getBudgetTotal());
+                if (memberProfile.getAcceptAbroad() != null) memberNode.put("是否接受出国", memberProfile.getAcceptAbroad() ? "是" : "否");
+                if (memberProfile.getPolicyBonus() != null && memberProfile.getPolicyBonus() > 0) memberNode.put("政策加分", memberProfile.getPolicyBonus());
+                if (memberProfile.getRankSource() != null) memberNode.put("位次来源", memberProfile.getRankSource());
+                if (memberProfile.getVisionType() != null) memberNode.put("视力类型", memberProfile.getVisionType());
+                if (memberProfile.getOralExamLevel() != null) memberNode.put("外语口试等级", memberProfile.getOralExamLevel());
+                if (memberProfile.getEthnicity() != null) memberNode.put("民族代码", memberProfile.getEthnicity());
+                if (memberProfile.getBirthDate() != null) memberNode.put("出生日期", memberProfile.getBirthDate().toString());
+                if (memberProfile.getMaritalStatus() != null) memberNode.put("婚姻状况", memberProfile.getMaritalStatus());
+                if (memberProfile.getHearing() != null) memberNode.put("听力状况", memberProfile.getHearing());
+                if (memberProfile.getInfectiousDisease() != null) memberNode.put("传染病", memberProfile.getInfectiousDisease());
+                if (Boolean.TRUE.equals(memberProfile.getIsSingleColorRecognizable())) memberNode.put("可准确识别红黄绿蓝紫任一颜色", "是");
+                if (memberProfile.getSpecialPlanSignupStatus() != null) memberNode.put("高校专项报名状态", memberProfile.getSpecialPlanSignupStatus());
+                if (memberProfile.getHouseholdCountyCode() != null) memberNode.put("户籍县代码", memberProfile.getHouseholdCountyCode());
+                if (memberProfile.getSchoolCountyCode() != null) memberNode.put("学籍县代码", memberProfile.getSchoolCountyCode());
+                if (memberProfile.getLocalStudyYears() != null) memberNode.put("本地实际就读年限", memberProfile.getLocalStudyYears());
+                if (Boolean.TRUE.equals(memberProfile.getGuardianHouseholdSame())) memberNode.put("监护人户籍同县", "是");
+                if (memberProfile.getFitness50m() != null) memberNode.put("50米跑(秒)", memberProfile.getFitness50m());
+                if (memberProfile.getFitnessLongJump() != null) memberNode.put("立定跳远(厘米)", memberProfile.getFitnessLongJump());
+                if (memberProfile.getFitness1000m() != null) memberNode.put("1000米跑(秒)", memberProfile.getFitness1000m());
+                if (memberProfile.getFitnessPullup() != null) memberNode.put("引体向上(次)", memberProfile.getFitnessPullup());
 
                 root.set("考生情况", memberNode);
             }
@@ -786,7 +812,8 @@ public class PdfReportServiceImpl implements PdfReportService {
             if (memberProfile != null) {
                 com.fasterxml.jackson.databind.node.ObjectNode memberNode = objectMapper.createObjectNode();
                 if (memberProfile.getProvince() != null) memberNode.put("省份", memberProfile.getProvince());
-                if (memberProfile.getScore() != null) memberNode.put("总分", memberProfile.getScore());
+                if (memberProfile.getScore() != null) memberNode.put("总分",
+                        memberProfile.getScore() + (memberProfile.getPolicyBonus() != null ? memberProfile.getPolicyBonus() : 0));
                 if (memberProfile.getRank() != null) memberNode.put("位次", memberProfile.getRank());
                 if (memberProfile.getSubjectType() != null) memberNode.put("选科", memberProfile.getSubjectType());
 
@@ -826,11 +853,36 @@ public class PdfReportServiceImpl implements PdfReportService {
 
                 if (memberProfile.getInterestDirection() != null) memberNode.put("兴趣倾向", memberProfile.getInterestDirection());
                 if (memberProfile.getRejectedIndustries() != null) memberNode.put("排斥行业", memberProfile.getRejectedIndustries());
-                if (memberProfile.getTuitionAffordability() != null) memberNode.put("学费承受度", memberProfile.getTuitionAffordability());
+                if (memberProfile.getTuitionAffordability() != null) memberNode.put("学费承受度(元/年)", memberProfile.getTuitionAffordability());
                 if (Boolean.TRUE.equals(memberProfile.getStayInProvince())) memberNode.put("留本省", "是");
                 if (memberProfile.getFamilyResources() != null) memberNode.put("家庭资源", memberProfile.getFamilyResources());
                 if (memberProfile.getCareerDevPath() != null) memberNode.put("发展定位", memberProfile.getCareerDevPath());
                 if (memberProfile.getRejectedDirections() != null) memberNode.put("排斥方向", memberProfile.getRejectedDirections());
+
+                // AI 推荐核心输入与新增硬条件（仅在有值时传给 AI）
+                if (memberProfile.getIntendedMajor() != null) memberNode.put("意向专业", memberProfile.getIntendedMajor());
+                if (memberProfile.getTargetCity() != null) memberNode.put("意向城市", memberProfile.getTargetCity());
+                if (memberProfile.getBudgetTotal() != null) memberNode.put("四年总预算(元)", memberProfile.getBudgetTotal());
+                if (memberProfile.getAcceptAbroad() != null) memberNode.put("是否接受出国", memberProfile.getAcceptAbroad() ? "是" : "否");
+                if (memberProfile.getPolicyBonus() != null && memberProfile.getPolicyBonus() > 0) memberNode.put("政策加分", memberProfile.getPolicyBonus());
+                if (memberProfile.getRankSource() != null) memberNode.put("位次来源", memberProfile.getRankSource());
+                if (memberProfile.getVisionType() != null) memberNode.put("视力类型", memberProfile.getVisionType());
+                if (memberProfile.getOralExamLevel() != null) memberNode.put("外语口试等级", memberProfile.getOralExamLevel());
+                if (memberProfile.getEthnicity() != null) memberNode.put("民族代码", memberProfile.getEthnicity());
+                if (memberProfile.getBirthDate() != null) memberNode.put("出生日期", memberProfile.getBirthDate().toString());
+                if (memberProfile.getMaritalStatus() != null) memberNode.put("婚姻状况", memberProfile.getMaritalStatus());
+                if (memberProfile.getHearing() != null) memberNode.put("听力状况", memberProfile.getHearing());
+                if (memberProfile.getInfectiousDisease() != null) memberNode.put("传染病", memberProfile.getInfectiousDisease());
+                if (Boolean.TRUE.equals(memberProfile.getIsSingleColorRecognizable())) memberNode.put("可准确识别红黄绿蓝紫任一颜色", "是");
+                if (memberProfile.getSpecialPlanSignupStatus() != null) memberNode.put("高校专项报名状态", memberProfile.getSpecialPlanSignupStatus());
+                if (memberProfile.getHouseholdCountyCode() != null) memberNode.put("户籍县代码", memberProfile.getHouseholdCountyCode());
+                if (memberProfile.getSchoolCountyCode() != null) memberNode.put("学籍县代码", memberProfile.getSchoolCountyCode());
+                if (memberProfile.getLocalStudyYears() != null) memberNode.put("本地实际就读年限", memberProfile.getLocalStudyYears());
+                if (Boolean.TRUE.equals(memberProfile.getGuardianHouseholdSame())) memberNode.put("监护人户籍同县", "是");
+                if (memberProfile.getFitness50m() != null) memberNode.put("50米跑(秒)", memberProfile.getFitness50m());
+                if (memberProfile.getFitnessLongJump() != null) memberNode.put("立定跳远(厘米)", memberProfile.getFitnessLongJump());
+                if (memberProfile.getFitness1000m() != null) memberNode.put("1000米跑(秒)", memberProfile.getFitness1000m());
+                if (memberProfile.getFitnessPullup() != null) memberNode.put("引体向上(次)", memberProfile.getFitnessPullup());
 
                 root.set("考生画像", memberNode);
             }
@@ -1889,7 +1941,7 @@ public class PdfReportServiceImpl implements PdfReportService {
         Map<String, Integer> scores = new LinkedHashMap<>();
         scores.put("语文", profile.getScoreChinese());
         scores.put("数学", profile.getScoreMath());
-        scores.put("英语", profile.getScoreEnglish());
+        scores.put("外语", profile.getScoreForeignLanguage());
         scores.put("物理", profile.getScorePhysics());
         scores.put("化学", profile.getScoreChemistry());
         scores.put("生物", profile.getScoreBiology());
@@ -1920,11 +1972,13 @@ public class PdfReportServiceImpl implements PdfReportService {
         return MemberGaokaoContextVO.builder()
                 .province(gaokao.getGaokaoProvince())
                 .score(gaokao.getScore())
+                .policyBonus(gaokao.getPolicyBonus())
                 .rank(gaokao.getRank())
+                .rankSource(gaokao.getRankSource())
                 .subjectType(gaokao.getSubjectType())
                 .scoreChinese(gaokao.getScoreChinese())
                 .scoreMath(gaokao.getScoreMath())
-                .scoreEnglish(gaokao.getScoreEnglish())
+                .scoreForeignLanguage(gaokao.getScoreForeignLanguage())
                 .scorePhysics(gaokao.getScorePhysics())
                 .scoreChemistry(gaokao.getScoreChemistry())
                 .scoreBiology(gaokao.getScoreBiology())
@@ -1933,13 +1987,30 @@ public class PdfReportServiceImpl implements PdfReportService {
                 .scoreGeography(gaokao.getScoreGeography())
                 .scoreTechnology(gaokao.getScoreTechnology())
                 .scoreStandardized(provinceReformService.isScoreStandardized(gaokao.getGaokaoProvince()))
+                .visionType(gaokao.getVisionType())
                 .isColorBlind(gaokao.getIsColorBlind())
                 .isColorWeak(gaokao.getIsColorWeak())
+                .isSingleColorRecognizable(gaokao.getIsSingleColorRecognizable())
                 .visionLeft(gaokao.getVisionLeft())
                 .visionRight(gaokao.getVisionRight())
+                .hearing(gaokao.getHearing())
+                .infectiousDisease(gaokao.getInfectiousDisease())
                 .heightCm(gaokao.getHeightCm())
+                .fitness50m(gaokao.getFitness50m())
+                .fitnessLongJump(gaokao.getFitnessLongJump())
+                .fitness1000m(gaokao.getFitness1000m())
+                .fitnessPullup(gaokao.getFitnessPullup())
                 .isFreshGraduate(gaokao.getIsFreshGraduate())
                 .isPovertyCounty(gaokao.getIsPovertyCounty())
+                .ethnicity(gaokao.getEthnicity())
+                .birthDate(gaokao.getBirthDate())
+                .maritalStatus(gaokao.getMaritalStatus())
+                .oralExamLevel(gaokao.getOralExamLevel())
+                .householdCountyCode(gaokao.getHouseholdCountyCode())
+                .schoolCountyCode(gaokao.getSchoolCountyCode())
+                .localStudyYears(gaokao.getLocalStudyYears())
+                .guardianHouseholdSame(gaokao.getGuardianHouseholdSame())
+                .specialPlanSignupStatus(gaokao.getSpecialPlanSignupStatus())
                 .batch(gaokao.getBatch())
                 .batchLineScore(gaokao.getBatchLineScore())
                 .scoreAboveLine(gaokao.getScoreAboveLine())
@@ -1959,6 +2030,10 @@ public class PdfReportServiceImpl implements PdfReportService {
                 .familyResources(gaokao.getFamilyResources())
                 .careerDevPath(gaokao.getCareerDevPath())
                 .rejectedDirections(gaokao.getRejectedDirections())
+                .intendedMajor(gaokao.getIntendedMajor())
+                .targetCity(gaokao.getTargetCity())
+                .budgetTotal(gaokao.getBudgetTotal())
+                .acceptAbroad(gaokao.getAcceptAbroad())
                 .build();
     }
 

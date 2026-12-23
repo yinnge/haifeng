@@ -251,8 +251,9 @@ public class SafetyLevelServiceImpl implements SafetyLevelService {
                 || category == null || gaokao.getGaokaoYear() == null) {
             return null;
         }
+        // 一分一段表按含政策性照顾加分的投档总分排序
         return scoreRankMapper.selectDensity(
-                gaokao.getGaokaoProvince(), gaokao.getGaokaoYear(), category, gaokao.getScore());
+                gaokao.getGaokaoProvince(), gaokao.getGaokaoYear(), category, gaokao.effectiveTotalScore());
     }
 
     /**

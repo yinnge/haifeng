@@ -63,6 +63,8 @@ public class AdmissionGroupPageVO {
     private String subjectType;
     private String groupCode;
     private String groupName;
+    /** 招生类型（字典中文值；普通值由前端决定是否隐藏） */
+    private String planType;
     private List<String> subjects;
     private String requirementType;
     private String description;

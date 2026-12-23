@@ -32,5 +32,9 @@ public class AdmissionGroupQueryDTO extends BasePageQueryDTO {
     @Size(max = 50)
     private String groupName;
 
+    /** 招生类型（精确匹配） */
+    @Size(max = 50)
+    private String planType;
+
     private Boolean isDeleted;
 }

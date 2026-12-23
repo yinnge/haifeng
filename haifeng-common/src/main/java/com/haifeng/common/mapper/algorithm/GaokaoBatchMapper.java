@@ -16,43 +16,38 @@ import java.util.Map;
 @Mapper
 public interface GaokaoBatchMapper extends BaseMapper<GaokaoBatch> {
 
-    @Select("SELECT id FROM t_batch WHERE province = #{province} AND year = #{year} AND batch_code = #{batchCode} " +
-            "AND COALESCE(stage, '') = #{stage} AND is_deleted = FALSE LIMIT 1")
+    @Select("SELECT id FROM t_batch WHERE province = #{province} AND year = #{year} " +
+            "AND batch_name = #{batchName} AND is_deleted = FALSE LIMIT 1")
     Long selectIdByBusinessKey(@Param("province") String province,
                                @Param("year") Short year,
-                               @Param("batchCode") String batchCode,
-                               @Param("stage") String stage);
+                               @Param("batchName") String batchName);
 
-    @Select("SELECT id FROM t_batch WHERE province = #{province} AND year = #{year} AND batch_code = #{batchCode} " +
-            "AND COALESCE(stage, '') = #{stage} AND is_deleted = TRUE LIMIT 1")
+    @Select("SELECT id FROM t_batch WHERE province = #{province} AND year = #{year} " +
+            "AND batch_name = #{batchName} AND is_deleted = TRUE LIMIT 1")
     Long selectDeletedIdByBusinessKey(@Param("province") String province,
                                       @Param("year") Short year,
-                                      @Param("batchCode") String batchCode,
-                                      @Param("stage") String stage);
+                                      @Param("batchName") String batchName);
 
-    @Select("SELECT COUNT(*) FROM t_batch WHERE province = #{province} AND year = #{year} AND batch_code = #{batchCode} " +
-            "AND COALESCE(stage, '') = #{stage} AND is_deleted = FALSE")
+    @Select("SELECT COUNT(*) FROM t_batch WHERE province = #{province} AND year = #{year} " +
+            "AND batch_name = #{batchName} AND is_deleted = FALSE")
     int countByBusinessKey(@Param("province") String province,
                            @Param("year") Short year,
-                           @Param("batchCode") String batchCode,
-                           @Param("stage") String stage);
+                           @Param("batchName") String batchName);
 
     @Select({"<script>",
-            "SELECT province, year, batch_code, stage FROM t_batch",
+            "SELECT province, year, batch_name FROM t_batch",
             "WHERE is_deleted = FALSE AND (",
             "<foreach collection='keys' item='k' separator=' OR '>",
-            "(province = #{k.province} AND year = #{k.year} AND batch_code = #{k.batchCode} " +
-                    "AND COALESCE(stage, '') = #{k.stage})",
+            "(province = #{k.province} AND year = #{k.year} AND batch_name = #{k.batchName})",
             "</foreach>",
             ")</script>"})
     List<GaokaoBatch> selectExistingByKeys(@Param("keys") List<Map<String, Object>> keys);
 
     @Select({"<script>",
-            "SELECT id, province, year, batch_code, stage FROM t_batch",
+            "SELECT id, province, year, batch_name FROM t_batch",
             "WHERE is_deleted = TRUE AND (",
             "<foreach collection='keys' item='k' separator=' OR '>",
-            "(province = #{k.province} AND year = #{k.year} AND batch_code = #{k.batchCode} " +
-                    "AND COALESCE(stage, '') = #{k.stage})",
+            "(province = #{k.province} AND year = #{k.year} AND batch_name = #{k.batchName})",
             "</foreach>",
             ")</script>"})
     List<GaokaoBatch> selectDeletedByKeys(@Param("keys") List<Map<String, Object>> keys);
@@ -69,26 +64,21 @@ public interface GaokaoBatchMapper extends BaseMapper<GaokaoBatch> {
             "<if test='params.isDeleted != null'>AND is_deleted = #{params.isDeleted} </if>",
             "<if test='params.province != null and params.province != \"\"'>AND province = #{params.province} </if>",
             "<if test='params.year != null'>AND year = #{params.year} </if>",
-            "<if test='params.batchCode != null and params.batchCode != \"\"'>AND batch_code = #{params.batchCode} </if>",
-            "<if test='params.stage != null and params.stage != \"\"'>AND stage = #{params.stage} </if>",
             "<if test='params.batchName != null and params.batchName != \"\"'>AND batch_name LIKE CONCAT('%', #{params.batchName}, '%') </if>",
-            "<if test='params.volunteerMode != null and params.volunteerMode != \"\"'>AND volunteer_mode = #{params.volunteerMode} </if>",
             "<if test='params.eligibilityLineType != null and params.eligibilityLineType != \"\"'>AND eligibility_line_type = #{params.eligibilityLineType} </if>",
             "</where>",
-            "ORDER BY province ASC, year DESC, sort_no ASC NULLS LAST, batch_code ASC, stage ASC",
+            "ORDER BY province ASC, year DESC, batch_name ASC",
             "</script>"})
     IPage<GaokaoBatch> selectPageCustom(Page<?> page, @Param("params") Map<String, Object> params);
 
-    @Update("UPDATE t_batch SET is_deleted = #{isDeleted}, updated_at = NOW(), version = version + 1 WHERE id = #{id}")
+    @Update("UPDATE t_batch SET is_deleted = #{isDeleted}, updated_at = NOW(), version = COALESCE(version, 0) + 1 WHERE id = #{id}")
     int updateIsDeletedById(@Param("id") Long id, @Param("isDeleted") Boolean isDeleted);
 
     /**
      * 自定义更新（绕过逻辑删除条件，用于软删除记录恢复/补空）。
      */
-    @Update("UPDATE t_batch SET province = #{province}, year = #{year}, batch_code = #{batchCode}, " +
-            "stage = #{stage,jdbcType=VARCHAR}, batch_name = #{batchName}, volunteer_mode = #{volunteerMode}, " +
-            "group_count = #{groupCount,jdbcType=SMALLINT}, eligibility_line_type = #{eligibilityLineType}, " +
-            "sort_no = #{sortNo,jdbcType=SMALLINT}, is_deleted = #{isDeleted}, updated_at = NOW(), " +
+    @Update("UPDATE t_batch SET province = #{province}, year = #{year}, batch_name = #{batchName}, " +
+            "eligibility_line_type = #{eligibilityLineType}, is_deleted = #{isDeleted}, updated_at = NOW(), " +
             "version = COALESCE(version, 0) + 1 WHERE id = #{id}")
     int updateByIdCustom(GaokaoBatch entity);
 

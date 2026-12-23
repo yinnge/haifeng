@@ -19,6 +19,7 @@ public class AdmissionGroupListVO implements Serializable {
     private Integer id;
     private String groupCode;
     private String groupName;
+    private String planType;
     private Short year;
     private String province;
     private String batch;

@@ -32,10 +32,11 @@ public interface GaokaoArchiveService {
      * @param province    省份
      * @param year        年份
      * @param subjectType 科类（物理类/历史类/理科/文科）
-     * @param score       分数
+     * @param score       文化分（不含政策性照顾加分）
+     * @param policyBonus 政策性照顾加分（可为 null，按 0 处理）
      * @return 位次信息，未找到返回 null
      */
-    ScoreRankVO getRank(String province, Integer year, String subjectType, Integer score);
+    ScoreRankVO getRank(String province, Integer year, String subjectType, Integer score, Integer policyBonus);
 
     /**
      * 获取批次分数线列表

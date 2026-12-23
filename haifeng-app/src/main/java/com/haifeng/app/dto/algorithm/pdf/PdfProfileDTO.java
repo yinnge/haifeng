@@ -31,7 +31,7 @@ public class PdfProfileDTO {
     private String otherHealthConditions;
 
     /**
-     * 政审情况（自身及直系亲属有无犯罪记录等，大致描述）
+     * 政审情况（合格/不合格/未政审）
      */
     private String politicalReviewStatus;
 
@@ -46,9 +46,9 @@ public class PdfProfileDTO {
     private String familyResources;
 
     /**
-     * 学费承受度（每年可承担上限）
+     * 学费承受度（元/年，每年可承担上限）
      */
-    private String tuitionAffordability;
+    private Integer tuitionAffordability;
 
     /**
      * 是否接受基层岗位
@@ -84,4 +84,16 @@ public class PdfProfileDTO {
      * 排斥方向（可为空）
      */
     private String rejectedDirections;
+
+    /** 意向专业（AI 推荐核心输入） */
+    private String intendedMajor;
+
+    /** 意向城市 */
+    private String targetCity;
+
+    /** 四年总预算（元） */
+    private Integer budgetTotal;
+
+    /** 是否接受出国（决定是否推荐中外合作） */
+    private Boolean acceptAbroad;
 }

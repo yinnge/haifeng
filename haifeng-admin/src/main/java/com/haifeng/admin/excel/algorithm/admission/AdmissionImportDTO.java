@@ -42,6 +42,10 @@ public class AdmissionImportDTO {
     @ExcelProperty("专业组名称")
     private String groupName;
 
+    /** 招生类型（必填，必须命中启用中的 t_plan_type_dict.plan_type） */
+    @ExcelProperty("招生类型")
+    private String planType;
+
     @ExcelProperty("专业组简介")
     private String groupDescription;
 

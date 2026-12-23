@@ -343,4 +343,109 @@ class ScoreBasedCalculatorTest {
         assertThat(result.isInsufficient()).isFalse();
         assertThat(result.getCompleteness()).isCloseTo(0.5, within(1e-9));
     }
+
+    @Test
+    @DisplayName("位次断档（小年）整年剔除：30000→60000→31000 的得分与直接删掉该年完全一致，且覆盖率下降")
+    void rankSpikeYearIsExcluded() {
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
+        List<AdmissionGroup> withSpike = List.of(
+                history(USER_YEAR - 1, 30000, null, null),
+                history(USER_YEAR - 2, 60000, null, null),
+                history(USER_YEAR - 3, 31000, null, null));
+        List<AdmissionGroup> withoutSpike = List.of(
+                history(USER_YEAR - 1, 30000, null, null),
+                history(USER_YEAR - 3, 31000, null, null));
+
+        BaseScoreResult actual = calculator.calculate(gaokao(), withSpike, null, null, BATCH);
+        BaseScoreResult baseline = calculator.calculate(gaokao(), withoutSpike, null, null, BATCH);
+
+        assertThat(actual.isInsufficient()).isFalse();
+        assertThat(actual.getScore()).isEqualTo(baseline.getScore());
+        assertThat(actual.getCoverage()).isEqualTo(baseline.getCoverage());
+        // 剔除 2024 后只剩 1.00+0.60 权重，低于三年全参与的 2.40
+        assertThat(actual.getCoverage()).isCloseTo(1.60 / 3.00, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("断档年连同年线差一起剔除：剔除结果与不含该年（含完整度、覆盖率）完全一致")
+    void rankSpikeYearExcludesLineDiffToo() {
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
+        MemberGaokao withLine = MemberGaokao.builder()
+                .gaokaoYear(USER_YEAR)
+                .gaokaoProvince("山西")
+                .subjectType("历史")
+                .score(600)
+                .batchLineScore(500)
+                .rank(20000)
+                .build();
+        List<AdmissionGroup> withSpike = List.of(
+                AdmissionGroup.builder().year((short) (USER_YEAR - 1)).minScore(580).minRank(30000).build(),
+                AdmissionGroup.builder().year((short) (USER_YEAR - 2)).minScore(520).minRank(60000).build(),
+                AdmissionGroup.builder().year((short) (USER_YEAR - 3)).minScore(575).minRank(31000).build());
+        List<AdmissionGroup> withoutSpike = List.of(
+                AdmissionGroup.builder().year((short) (USER_YEAR - 1)).minScore(580).minRank(30000).build(),
+                AdmissionGroup.builder().year((short) (USER_YEAR - 3)).minScore(575).minRank(31000).build());
+
+        BaseScoreResult actual = calculator.calculate(withLine, withSpike, null, null, BATCH);
+        BaseScoreResult baseline = calculator.calculate(withLine, withoutSpike, null, null, BATCH);
+
+        assertThat(actual.isInsufficient()).isFalse();
+        assertThat(actual.getScore()).isEqualTo(baseline.getScore());
+        assertThat(actual.getCoverage()).isEqualTo(baseline.getCoverage());
+        assertThat(actual.getCompleteness()).isEqualTo(baseline.getCompleteness());
+    }
+
+    @Test
+    @DisplayName("连续多年位次下滑是真实趋势，不按断档误杀（覆盖率保留全部3年权重）")
+    void steadyDownwardTrendIsNotExcluded() {
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
+        List<AdmissionGroup> trend = List.of(
+                history(USER_YEAR - 1, 30000, null, null),
+                history(USER_YEAR - 2, 38000, null, null),
+                history(USER_YEAR - 3, 45000, null, null));
+
+        BaseScoreResult result = calculator.calculate(gaokao(), trend, null, null, BATCH);
+
+        assertThat(result.isInsufficient()).isFalse();
+        // (1.00 + 0.80 + 0.60) / 3.00 = 0.80，三年全部参与
+        assertThat(result.getCoverage()).isCloseTo(0.80, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("只有2年历史时无参照系，不触发断档判定")
+    void twoYearsNeverTriggerSpikeDetection() {
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
+        List<AdmissionGroup> history = List.of(
+                history(USER_YEAR - 1, 30000, null, null),
+                history(USER_YEAR - 2, 60000, null, null));
+
+        BaseScoreResult result = calculator.calculate(gaokao(), history, null, null, BATCH);
+
+        assertThat(result.isInsufficient()).isFalse();
+        // (1.00 + 0.80) / 3.00 = 0.60，两年全部参与
+        assertThat(result.getCoverage()).isCloseTo(0.60, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("政策加分计入线差：投档总分提高后安全系数不低于无加分")
+    void policyBonusRaisesLineDiff() {
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
+        MemberGaokao base = MemberGaokao.builder()
+                .gaokaoYear(USER_YEAR).gaokaoProvince("山西").subjectType("历史")
+                .score(600).batchLineScore(500).rank(20000).build();
+        MemberGaokao withBonus = MemberGaokao.builder()
+                .gaokaoYear(USER_YEAR).gaokaoProvince("山西").subjectType("历史")
+                .score(600).policyBonus(10).batchLineScore(500).rank(20000).build();
+        List<AdmissionGroup> history = List.of(
+                history(USER_YEAR - 1, 30000, null, null),
+                history(USER_YEAR - 2, 32000, null, null),
+                history(USER_YEAR - 3, 31000, null, null));
+
+        BaseScoreResult without = calculator.calculate(base, history, null, null, BATCH);
+        BaseScoreResult bonus = calculator.calculate(withBonus, history, null, null, BATCH);
+
+        assertThat(without.isInsufficient()).isFalse();
+        assertThat(bonus.isInsufficient()).isFalse();
+        assertThat(bonus.getScore()).isGreaterThan(without.getScore());
+    }
 }

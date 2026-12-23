@@ -70,6 +70,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     private final AdmissionMajorSearchPager majorSearchPager;
     private final AdmissionSubjectFilters subjectFilters;
     private final AdmissionConstraintFilters constraintFilters;
+    private final AdmissionPlanTypeFilters planTypeFilters;
     private final AdmissionGroupConfigService admissionGroupConfigService;
     private final SubjectEvaluationMapper subjectEvaluationMapper;
     /** 该省选考科目池（浙江含「技术」），供 SQL 校验专业组选科要求的科目合法性 */
@@ -169,6 +170,11 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         return constraintFilters.options();
     }
 
+    @Override
+    public List<String> planTypeOptions() {
+        return planTypeFilters.options();
+    }
+
     private MemberGaokao resolveArchive(GuestArchiveQueryDTO dto, short unifiedYear) {
         // 已登录优先服务端档案；游客用请求组装临时档案（不落库）。
         MemberGaokao gaokao = guestArchiveResolver.resolve(dto, unifiedYear);
@@ -204,6 +210,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .minTuition(dto.getMinTuition()).maxTuition(dto.getMaxTuition())
                 .universityName(dto.getUniversityName()).cityName(dto.getCityName())
                 .groupName(dto.getGroupName()).enrollmentCode(dto.getEnrollmentCode())
+                .planTypes(planTypeFilters.resolve(dto.getPlanTypes()))
                 .sort(dto.getSort())
                 .locations(locations == null ? null : locations.stream()
                         .map(location -> new AdmissionGroupCriteria.Location(location.getProvinceName(), location.getCities()))
@@ -767,6 +774,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .subjectType(group.getSubjectType())
                 .groupCode(group.getGroupCode())
                 .groupName(group.getGroupName())
+                .planType(group.getPlanType())
                 .subjects(group.getSubjects())
                 .requirementType(group.getRequirementType())
                 .description(group.getDescription())

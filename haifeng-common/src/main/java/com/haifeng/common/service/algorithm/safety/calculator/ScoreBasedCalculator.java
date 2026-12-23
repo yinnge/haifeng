@@ -15,7 +15,11 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 基础分计算器（线差 + 位次 → 0.01~0.99）。
@@ -26,7 +30,8 @@ import java.util.List;
  *   <li>线差 / 位次各自按覆盖率缩放后再归一化；</li>
  *   <li>覆盖率低于阈值直接判定"数据不足"，不用 0.5 冒充结论；</li>
  *   <li>中位位次缺失时先取 (最低+最高)/2，都缺才用可配系数（默认 0.95）；</li>
- *   <li>完整度参与数据质量修正，并对收缩幅度设上限，避免 1~2 年历史把结果压平成 0.5。</li>
+ *   <li>完整度参与数据质量修正，并对收缩幅度设上限，避免 1~2 年历史把结果压平成 0.5；</li>
+ *   <li>单年位次相对同组中位数突变超阈值时判为断档（小年），整年证据剔除，不当趋势计入。</li>
  * </ol>
  *
  * <p>线差口径（2026 修正）：历史年份用<i>它自己那一年</i>的批次线，用户侧用档案里的
@@ -52,6 +57,10 @@ public class ScoreBasedCalculator {
     private static final double DEFAULT_LINE_STALENESS_FLOOR = 0.60;
     /** 位次比率上限 */
     private static final double MAX_RATIO = 3.0;
+    /** 断档（小年）判定倍数：某年位次 ≥ 同组有效位次中位数 × 该值即视为断档年，整年证据剔除 */
+    private static final double RANK_SPIKE_RATIO = 1.8;
+    /** 启动断档检测所需的最少有效位次年份数（少于3年无参照系，不判定） */
+    private static final int MIN_YEARS_FOR_SPIKE_DETECTION = 3;
     /** 批次线回退窗口（与 BatchLineResolver 内部保持一致） */
     private static final int LINE_LOOKBACK_YEARS = 5;
 
@@ -177,7 +186,8 @@ public class ScoreBasedCalculator {
             }
         }
 
-        Integer userScore = gaokao.getScore();
+        // 一分一段表与批次线均按「含政策性照顾加分」口径，线差用投档总分计算
+        Integer userScore = effectiveTotalScore(gaokao);
         Integer userLineDiff = null;
         if (userScore != null && userLineScore > 0) {
             // 优先现算：库里的 score_above_line 可能因"改了线没重算"而失效
@@ -197,7 +207,19 @@ public class ScoreBasedCalculator {
         double userLineStale = userLineDistance > 0
                 ? staleFactor(userLineDistance, lineDecay, lineFloor) : 1.0;
 
-        // ==================== 2. 按年份累计证据（线差用当年线） ====================
+        // ==================== 2. 剔除断档年（小年），再按年份累计证据 ====================
+        // 断档年的分数与位次同步失真，必须整年剔除（不能只剔位次留线差），
+        // 否则历史平均位次被拉大 → rankRatio 虚高 → 算法反而更乐观。
+        Set<Short> spikeYears = detectRankSpikeYears(
+                historyGroups, currentYear, yearWeights, avgRankFallbackFactor);
+        List<AdmissionGroup> effectiveHistory = spikeYears.isEmpty() ? historyGroups
+                : historyGroups.stream()
+                        .filter(g -> g == null || g.getYear() == null || !spikeYears.contains(g.getYear()))
+                        .toList();
+        if (!spikeYears.isEmpty()) {
+            log.debug("剔除位次断档年: province={}, batch={}, spikeYears={}", province, batch, spikeYears);
+        }
+
         double weightedLineDiff = 0;
         double weightedRank = 0;
         double lineWeightSum = 0;
@@ -206,7 +228,7 @@ public class ScoreBasedCalculator {
         double presentFieldWeight = 0;
 
         List<AdmissionGroup> usableYears = new ArrayList<>();
-        for (AdmissionGroup group : historyGroups) {
+        for (AdmissionGroup group : effectiveHistory) {
             if (group == null || group.getYear() == null) {
                 continue;
             }
@@ -331,10 +353,10 @@ public class ScoreBasedCalculator {
         // ==================== 5. 风险修正 ====================
         double result = baseScore;
 
-        double volatility = calcVolatility(historyGroups, currentYear, userLineScore);
+        double volatility = calcVolatility(effectiveHistory, currentYear, userLineScore);
         result = pullToCenter(result, volatility * 0.5);
 
-        Double planRatio = calcPlanRatio(historyGroups, currentYear);
+        Double planRatio = calcPlanRatio(effectiveHistory, currentYear);
         if (planRatio != null) {
             result = applyPlanModifier(result, planRatio);
         }
@@ -350,6 +372,11 @@ public class ScoreBasedCalculator {
         result = pullToCenter(result, 1.0 - qualityMod);
 
         return BaseScoreResult.of(Math.min(Math.max(result, 0.01), 0.99), coverage, completeness);
+    }
+
+    /** 投档总分 = 文化总分 + 政策性照顾加分（缺失按 0 处理） */
+    private Integer effectiveTotalScore(MemberGaokao gaokao) {
+        return gaokao.effectiveTotalScore();
     }
 
     /**
@@ -390,6 +417,56 @@ public class ScoreBasedCalculator {
             return (minRank + maxRank) / 2.0;
         }
         return minRank * fallbackFactor;
+    }
+
+    /**
+     * 识别位次断档年（小年）：某年有效位次相对同组有效位次中位数突变到
+     * {@link #RANK_SPIKE_RATIO} 倍以上时，判为偶发断档而非趋势，整年证据剔除。
+     *
+     * <p>只剔除突变幅度最大的那一年，且要求至少 {@link #MIN_YEARS_FOR_SPIKE_DETECTION}
+     * 个有效位次年份；这样连续多年下滑（真实趋势）不会被误判，薄数据也不误杀。</p>
+     */
+    private Set<Short> detectRankSpikeYears(List<AdmissionGroup> history,
+                                            int currentYear,
+                                            double[] yearWeights,
+                                            double avgRankFallbackFactor) {
+        Map<Short, Double> rankByYear = new HashMap<>();
+        for (AdmissionGroup group : history) {
+            if (group == null || group.getYear() == null) {
+                continue;
+            }
+            int yearAgo = currentYear - group.getYear();
+            if (yearAgo < 1 || yearAgo > yearWeights.length || yearWeights[yearAgo - 1] <= 0) {
+                continue;
+            }
+            double effectiveRank = resolveEffectiveRank(group, avgRankFallbackFactor);
+            if (effectiveRank > 0) {
+                rankByYear.merge(group.getYear(), effectiveRank, Math::max);
+            }
+        }
+        if (rankByYear.size() < MIN_YEARS_FOR_SPIKE_DETECTION) {
+            return Collections.emptySet();
+        }
+
+        double[] sortedRanks = rankByYear.values().stream()
+                .mapToDouble(Double::doubleValue).sorted().toArray();
+        int mid = sortedRanks.length / 2;
+        double median = sortedRanks.length % 2 == 1
+                ? sortedRanks[mid] : (sortedRanks[mid - 1] + sortedRanks[mid]) / 2.0;
+        if (median <= 0) {
+            return Collections.emptySet();
+        }
+
+        short spikeYear = -1;
+        double maxRatio = RANK_SPIKE_RATIO;
+        for (Map.Entry<Short, Double> entry : rankByYear.entrySet()) {
+            double ratio = entry.getValue() / median;
+            if (ratio >= maxRatio) {
+                maxRatio = ratio;
+                spikeYear = entry.getKey();
+            }
+        }
+        return spikeYear > 0 ? Set.of(spikeYear) : Collections.emptySet();
     }
 
     /** 读取区间内的比率配置，缺失或越界时回退默认值 */

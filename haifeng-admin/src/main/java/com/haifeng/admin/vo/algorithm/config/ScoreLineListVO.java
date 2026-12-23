@@ -22,7 +22,7 @@ public class ScoreLineListVO {
 
     private Integer rankLine;
 
-    private String caliber;
+    private String remark;
 
     private Boolean isDeleted;
 }

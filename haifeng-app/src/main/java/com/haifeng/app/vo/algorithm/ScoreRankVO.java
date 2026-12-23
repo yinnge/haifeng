@@ -15,6 +15,11 @@ import lombok.NoArgsConstructor;
 public class ScoreRankVO {
 
     /**
+     * 查询用投档总分（文化分 + 政策性照顾加分）
+     */
+    private Integer totalScore;
+
+    /**
      * 位次
      */
     private Integer rank;

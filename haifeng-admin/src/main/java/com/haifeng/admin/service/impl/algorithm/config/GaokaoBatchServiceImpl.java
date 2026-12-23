@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -36,7 +35,6 @@ import java.util.Set;
 public class GaokaoBatchServiceImpl implements GaokaoBatchService {
 
     private static final int MAX_ERROR_DISPLAY = 50;
-    private static final Set<String> VALID_VOLUNTEER_MODES = Set.of("PARALLEL", "SEQUENTIAL", "SINGLE");
     private static final Set<String> VALID_PROVINCES = Set.of(
             "北京", "天津", "河北", "山西", "内蒙古", "辽宁", "吉林", "黑龙江",
             "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南",
@@ -59,17 +57,8 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
         if (dto.getYear() != null) {
             params.put("year", dto.getYear());
         }
-        if (StringUtils.hasText(dto.getBatchCode())) {
-            params.put("batchCode", dto.getBatchCode().trim());
-        }
-        if (StringUtils.hasText(dto.getStage())) {
-            params.put("stage", dto.getStage().trim());
-        }
         if (StringUtils.hasText(dto.getBatchName())) {
             params.put("batchName", dto.getBatchName().trim());
-        }
-        if (StringUtils.hasText(dto.getVolunteerMode())) {
-            params.put("volunteerMode", dto.getVolunteerMode().trim().toUpperCase(Locale.ROOT));
         }
         if (StringUtils.hasText(dto.getEligibilityLineType())) {
             params.put("eligibilityLineType", dto.getEligibilityLineType().trim());
@@ -92,36 +81,28 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
     @Transactional(rollbackFor = Exception.class)
     public Long add(GaokaoBatchAddDTO dto) {
         String province = trimToNull(dto.getProvince());
-        String batchCode = trimToNull(dto.getBatchCode());
-        String stage = trimToNull(dto.getStage());
         String batchName = trimToNull(dto.getBatchName());
-        String volunteerMode = trimToUpper(dto.getVolunteerMode());
         String lineType = trimToNull(dto.getEligibilityLineType());
         validateProvince(province);
+        validateRequiredText(batchName, "批次名称不能为空");
         validateReferencedLineType(province, dto.getYear(), lineType);
 
-        String stageKey = stageKey(stage);
-        Long existingId = gaokaoBatchMapper.selectIdByBusinessKey(province, dto.getYear(), batchCode, stageKey);
+        Long existingId = gaokaoBatchMapper.selectIdByBusinessKey(province, dto.getYear(), batchName);
         if (existingId != null) {
-            throw new BusinessException(400, "该批次记录已存在（相同省份、年份、批次编码、分段）");
+            throw new BusinessException(400, "该批次映射已存在（相同省份、年份、批次名称）");
         }
 
-        Long deletedId = gaokaoBatchMapper.selectDeletedIdByBusinessKey(province, dto.getYear(), batchCode, stageKey);
+        Long deletedId = gaokaoBatchMapper.selectDeletedIdByBusinessKey(province, dto.getYear(), batchName);
         if (deletedId != null) {
             GaokaoBatch deleted = gaokaoBatchMapper.selectByIdIgnoreDeleted(deletedId);
             if (deleted != null) {
                 deleted.setProvince(province);
                 deleted.setYear(dto.getYear());
-                deleted.setBatchCode(batchCode);
-                deleted.setStage(stage);
                 deleted.setBatchName(batchName);
-                deleted.setVolunteerMode(volunteerMode);
-                deleted.setGroupCount(dto.getGroupCount());
                 deleted.setEligibilityLineType(lineType);
-                deleted.setSortNo(dto.getSortNo());
                 deleted.setIsDeleted(false);
                 gaokaoBatchMapper.updateByIdCustom(deleted);
-                log.info("恢复已删除的批次记录，id={}", deletedId);
+                log.info("恢复已删除的批次映射，id={}", deletedId);
                 return deletedId;
             }
         }
@@ -130,19 +111,14 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
                 .id(SnowflakeIdGenerator.nextId())
                 .province(province)
                 .year(dto.getYear())
-                .batchCode(batchCode)
-                .stage(stage)
                 .batchName(batchName)
-                .volunteerMode(volunteerMode)
-                .groupCount(dto.getGroupCount())
                 .eligibilityLineType(lineType)
-                .sortNo(dto.getSortNo())
                 .isDeleted(false)
                 .build();
 
         gaokaoBatchMapper.insert(entity);
-        log.info("新增批次记录，province={}, year={}, batchCode={}, stage={}",
-                province, dto.getYear(), batchCode, stage);
+        log.info("新增批次映射，province={}, year={}, batchName={}, lineType={}",
+                province, dto.getYear(), batchName, lineType);
         return entity.getId();
     }
 
@@ -155,35 +131,27 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
         }
 
         String province = trimToNull(dto.getProvince());
-        String batchCode = trimToNull(dto.getBatchCode());
-        String stage = trimToNull(dto.getStage());
         String batchName = trimToNull(dto.getBatchName());
-        String volunteerMode = trimToUpper(dto.getVolunteerMode());
         String lineType = trimToNull(dto.getEligibilityLineType());
         validateProvince(province);
+        validateRequiredText(batchName, "批次名称不能为空");
         validateReferencedLineType(province, dto.getYear(), lineType);
 
-        Long existingId = gaokaoBatchMapper.selectIdByBusinessKey(
-                province, dto.getYear(), batchCode, stageKey(stage));
+        Long existingId = gaokaoBatchMapper.selectIdByBusinessKey(province, dto.getYear(), batchName);
         if (existingId != null && !existingId.equals(id)) {
-            throw new BusinessException(400, "该批次记录已存在（相同省份、年份、批次编码、分段）");
+            throw new BusinessException(400, "该批次映射已存在（相同省份、年份、批次名称）");
         }
 
         existing.setProvince(province);
         existing.setYear(dto.getYear());
-        existing.setBatchCode(batchCode);
-        existing.setStage(stage);
         existing.setBatchName(batchName);
-        existing.setVolunteerMode(volunteerMode);
-        existing.setGroupCount(dto.getGroupCount());
         existing.setEligibilityLineType(lineType);
-        existing.setSortNo(dto.getSortNo());
 
         int rows = gaokaoBatchMapper.updateById(existing);
         if (rows == 0) {
             throw new BusinessException(400, "数据已被其他人修改，请刷新后重试");
         }
-        log.info("修改批次记录，id={}", id);
+        log.info("修改批次映射，id={}", id);
     }
 
     @Override
@@ -198,9 +166,9 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
         }
         if (Boolean.FALSE.equals(isDeleted) && Boolean.TRUE.equals(entity.getIsDeleted())) {
             Long activeId = gaokaoBatchMapper.selectIdByBusinessKey(
-                    entity.getProvince(), entity.getYear(), entity.getBatchCode(), stageKey(entity.getStage()));
+                    entity.getProvince(), entity.getYear(), entity.getBatchName());
             if (activeId != null && !activeId.equals(id)) {
-                throw new BusinessException(400, "相同省份、年份、批次编码、分段的批次已存在，无法恢复");
+                throw new BusinessException(400, "相同省份、年份、批次名称的映射已存在，无法恢复");
             }
         }
         gaokaoBatchMapper.updateIsDeletedById(id, isDeleted);
@@ -215,7 +183,7 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
             throw new BusinessException(404, "批次记录不存在");
         }
         gaokaoBatchMapper.deleteById(id);
-        log.info("删除批次记录，id={}", id);
+        log.info("删除批次映射，id={}", id);
     }
 
     @Override
@@ -226,7 +194,7 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
             throw new BusinessException(404, "批次记录不存在");
         }
         gaokaoBatchMapper.hardDeleteById(id);
-        log.info("硬删除批次记录，id={}", id);
+        log.info("硬删除批次映射，id={}", id);
     }
 
     @Override
@@ -236,7 +204,7 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
             throw new BusinessException(400, "请选择要删除的记录");
         }
         int deleted = gaokaoBatchMapper.batchSoftDelete(ids);
-        log.info("批量删除批次记录，请求删除={}条，实际删除={}条", ids.size(), deleted);
+        log.info("批量删除批次映射，请求删除={}条，实际删除={}条", ids.size(), deleted);
     }
 
     @Override
@@ -246,7 +214,7 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
             throw new BusinessException(400, "请选择要删除的记录");
         }
         int deleted = gaokaoBatchMapper.batchHardDelete(ids);
-        log.info("批量硬删除批次记录，请求删除={}条，实际删除={}条", ids.size(), deleted);
+        log.info("批量硬删除批次映射，请求删除={}条，实际删除={}条", ids.size(), deleted);
     }
 
     @Override
@@ -278,10 +246,7 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
 
         for (GaokaoBatchImportDTO dto : dataList) {
             dto.setProvince(trimToNull(dto.getProvince()));
-            dto.setBatchCode(trimToNull(dto.getBatchCode()));
-            dto.setStage(trimToNull(dto.getStage()));
             dto.setBatchName(trimToNull(dto.getBatchName()));
-            dto.setVolunteerMode(trimToUpper(dto.getVolunteerMode()));
             dto.setEligibilityLineType(trimToNull(dto.getEligibilityLineType()));
         }
 
@@ -321,21 +286,6 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
                 if (errors.size() >= MAX_ERROR_DISPLAY) break;
                 continue;
             }
-            if (!StringUtils.hasText(dto.getBatchCode())) {
-                errors.add("第" + rowNum + "行: 批次编码不能为空");
-                if (errors.size() >= MAX_ERROR_DISPLAY) break;
-                continue;
-            }
-            if (dto.getBatchCode().length() > 30) {
-                errors.add("第" + rowNum + "行: 批次编码长度不能超过30");
-                if (errors.size() >= MAX_ERROR_DISPLAY) break;
-                continue;
-            }
-            if (dto.getStage() != null && dto.getStage().length() > 10) {
-                errors.add("第" + rowNum + "行: 批次分段长度不能超过10");
-                if (errors.size() >= MAX_ERROR_DISPLAY) break;
-                continue;
-            }
             if (!StringUtils.hasText(dto.getBatchName())) {
                 errors.add("第" + rowNum + "行: 批次名称不能为空");
                 if (errors.size() >= MAX_ERROR_DISPLAY) break;
@@ -343,21 +293,6 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
             }
             if (dto.getBatchName().length() > 50) {
                 errors.add("第" + rowNum + "行: 批次名称长度不能超过50");
-                if (errors.size() >= MAX_ERROR_DISPLAY) break;
-                continue;
-            }
-            if (!StringUtils.hasText(dto.getVolunteerMode())) {
-                errors.add("第" + rowNum + "行: 志愿模式不能为空");
-                if (errors.size() >= MAX_ERROR_DISPLAY) break;
-                continue;
-            }
-            if (!VALID_VOLUNTEER_MODES.contains(dto.getVolunteerMode())) {
-                errors.add("第" + rowNum + "行: 志愿模式[" + dto.getVolunteerMode() + "]不合法，只允许：PARALLEL/SEQUENTIAL/SINGLE");
-                if (errors.size() >= MAX_ERROR_DISPLAY) break;
-                continue;
-            }
-            if (dto.getGroupCount() != null && (dto.getGroupCount() < 1 || dto.getGroupCount() > 9999)) {
-                errors.add("第" + rowNum + "行: 专业组数[" + dto.getGroupCount() + "]不合法，只允许1-9999");
                 if (errors.size() >= MAX_ERROR_DISPLAY) break;
                 continue;
             }
@@ -371,15 +306,10 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
                 if (errors.size() >= MAX_ERROR_DISPLAY) break;
                 continue;
             }
-            if (dto.getSortNo() != null && (dto.getSortNo() < 0 || dto.getSortNo() > 9999)) {
-                errors.add("第" + rowNum + "行: 排序[" + dto.getSortNo() + "]不合法，只允许0-9999");
-                if (errors.size() >= MAX_ERROR_DISPLAY) break;
-                continue;
-            }
 
-            String businessKey = businessKey(dto.getProvince(), dto.getYear(), dto.getBatchCode(), dto.getStage());
+            String businessKey = dto.getProvince() + "_" + dto.getYear() + "_" + dto.getBatchName();
             if (excelKeys.contains(businessKey)) {
-                errors.add("第" + rowNum + "行: Excel内存在重复记录（相同省份、年份、批次编码、分段）");
+                errors.add("第" + rowNum + "行: Excel内存在重复记录（相同省份、年份、批次名称）");
                 if (errors.size() >= MAX_ERROR_DISPLAY) break;
                 continue;
             }
@@ -399,9 +329,8 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
             try {
                 validateReferencedLineType(dto.getProvince(), dto.getYear(), dto.getEligibilityLineType());
 
-                String stageKey = stageKey(dto.getStage());
                 Long deletedId = gaokaoBatchMapper.selectDeletedIdByBusinessKey(
-                        dto.getProvince(), dto.getYear(), dto.getBatchCode(), stageKey);
+                        dto.getProvince(), dto.getYear(), dto.getBatchName());
                 if (deletedId != null) {
                     GaokaoBatch deleted = gaokaoBatchMapper.selectByIdIgnoreDeleted(deletedId);
                     if (deleted != null) {
@@ -414,7 +343,7 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
                 }
 
                 Long existingId = gaokaoBatchMapper.selectIdByBusinessKey(
-                        dto.getProvince(), dto.getYear(), dto.getBatchCode(), stageKey);
+                        dto.getProvince(), dto.getYear(), dto.getBatchName());
                 if (existingId != null) {
                     GaokaoBatch existing = gaokaoBatchMapper.selectByIdCustom(existingId);
                     if (existing != null) {
@@ -431,20 +360,15 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
                         .id(SnowflakeIdGenerator.nextId())
                         .province(dto.getProvince())
                         .year(dto.getYear())
-                        .batchCode(dto.getBatchCode())
-                        .stage(dto.getStage())
                         .batchName(dto.getBatchName())
-                        .volunteerMode(dto.getVolunteerMode())
-                        .groupCount(toShort(dto.getGroupCount()))
                         .eligibilityLineType(dto.getEligibilityLineType())
-                        .sortNo(toShort(dto.getSortNo()))
                         .isDeleted(false)
                         .build();
                 gaokaoBatchMapper.insert(entity);
                 insertCount++;
             } catch (Exception e) {
                 rowErrors.add("第" + rowNum + "行: 保存失败[" + dto.getProvince() + "/" + dto.getYear()
-                        + "/" + dto.getBatchCode() + "/" + stageKey(dto.getStage()) + "]: " + e.getMessage());
+                        + "/" + dto.getBatchName() + "]: " + e.getMessage());
                 if (rowErrors.size() >= MAX_ERROR_DISPLAY) {
                     break;
                 }
@@ -455,7 +379,7 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
             throw new BusinessException(400, joinErrors(rowErrors));
         }
 
-        log.info("导入批次数据完成: 新增={}条, 补空/恢复={}条", insertCount, updatedCount);
+        log.info("导入批次映射完成: 新增={}条, 补空/恢复={}条", insertCount, updatedCount);
         int total = dataList.size();
         return ImportResultVO.builder()
                 .total(total)
@@ -472,8 +396,14 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
         }
     }
 
+    private void validateRequiredText(String value, String message) {
+        if (!StringUtils.hasText(value)) {
+            throw new BusinessException(400, message);
+        }
+    }
+
     private void validateReferencedLineType(String province, Short year, String lineType) {
-        if (scoreLineMapper.countActiveByLineType(province, year, lineType) == 0) {
+        if (lineType == null || scoreLineMapper.countActiveByLineType(province, year, lineType) == 0) {
             throw new BusinessException(400,
                     "该省份年份下不存在分数线类型[" + lineType + "]，请先在分数线管理中维护");
         }
@@ -481,24 +411,8 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
 
     private boolean fillBatchGaps(GaokaoBatch e, GaokaoBatchImportDTO dto) {
         boolean changed = false;
-        if (!StringUtils.hasText(e.getBatchName()) && StringUtils.hasText(dto.getBatchName())) {
-            e.setBatchName(dto.getBatchName());
-            changed = true;
-        }
-        if (!StringUtils.hasText(e.getVolunteerMode()) && StringUtils.hasText(dto.getVolunteerMode())) {
-            e.setVolunteerMode(dto.getVolunteerMode());
-            changed = true;
-        }
-        if (e.getGroupCount() == null && dto.getGroupCount() != null) {
-            e.setGroupCount(dto.getGroupCount().shortValue());
-            changed = true;
-        }
         if (!StringUtils.hasText(e.getEligibilityLineType()) && StringUtils.hasText(dto.getEligibilityLineType())) {
             e.setEligibilityLineType(dto.getEligibilityLineType());
-            changed = true;
-        }
-        if (e.getSortNo() == null && dto.getSortNo() != null) {
-            e.setSortNo(dto.getSortNo().shortValue());
             changed = true;
         }
         return changed;
@@ -509,13 +423,8 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
         vo.setId(entity.getId());
         vo.setProvince(entity.getProvince());
         vo.setYear(entity.getYear());
-        vo.setBatchCode(entity.getBatchCode());
-        vo.setStage(entity.getStage());
         vo.setBatchName(entity.getBatchName());
-        vo.setVolunteerMode(entity.getVolunteerMode());
-        vo.setGroupCount(entity.getGroupCount());
         vo.setEligibilityLineType(entity.getEligibilityLineType());
-        vo.setSortNo(entity.getSortNo());
         vo.setIsDeleted(entity.getIsDeleted());
         return vo;
     }
@@ -525,13 +434,8 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
         vo.setId(entity.getId());
         vo.setProvince(entity.getProvince());
         vo.setYear(entity.getYear());
-        vo.setBatchCode(entity.getBatchCode());
-        vo.setStage(entity.getStage());
         vo.setBatchName(entity.getBatchName());
-        vo.setVolunteerMode(entity.getVolunteerMode());
-        vo.setGroupCount(entity.getGroupCount());
         vo.setEligibilityLineType(entity.getEligibilityLineType());
-        vo.setSortNo(entity.getSortNo());
         vo.setIsDeleted(entity.getIsDeleted());
         vo.setCreatedAt(entity.getCreatedAt());
         vo.setUpdatedAt(entity.getUpdatedAt());
@@ -540,22 +444,6 @@ public class GaokaoBatchServiceImpl implements GaokaoBatchService {
 
     private static String trimToNull(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
-    }
-
-    private static String trimToUpper(String value) {
-        return StringUtils.hasText(value) ? value.trim().toUpperCase(Locale.ROOT) : null;
-    }
-
-    private static String stageKey(String stage) {
-        return StringUtils.hasText(stage) ? stage.trim() : "";
-    }
-
-    private static Short toShort(Integer value) {
-        return value == null ? null : value.shortValue();
-    }
-
-    private static String businessKey(String province, Short year, String batchCode, String stage) {
-        return province + "_" + year + "_" + batchCode + "_" + stageKey(stage);
     }
 
     private String joinErrors(List<String> errList) {

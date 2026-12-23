@@ -45,8 +45,8 @@ public class ScoreLine {
     /** 分数线对应位次 */
     private Integer rankLine;
 
-    /** 分数线口径 */
-    private String caliber;
+    /** 备注 */
+    private String remark;
 
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;

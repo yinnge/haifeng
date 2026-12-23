@@ -79,7 +79,7 @@ public interface ScoreLineMapper extends BaseMapper<ScoreLine> {
             "<if test='params.lineType != null and params.lineType != \"\"'>AND line_type = #{params.lineType} </if>",
             "<if test='params.score != null'>AND score = #{params.score} </if>",
             "<if test='params.rankLine != null'>AND rank_line = #{params.rankLine} </if>",
-            "<if test='params.caliber != null and params.caliber != \"\"'>AND caliber = #{params.caliber} </if>",
+            "<if test='params.remark != null and params.remark != \"\"'>AND remark LIKE CONCAT('%', #{params.remark}, '%') </if>",
             "</where>",
             "ORDER BY province ASC, year DESC, subject_type ASC, line_type ASC",
             "</script>"})
@@ -93,7 +93,7 @@ public interface ScoreLineMapper extends BaseMapper<ScoreLine> {
      */
     @Update("UPDATE t_score_line SET province = #{province}, year = #{year}, subject_type = #{subjectType}, " +
             "line_type = #{lineType}, score = #{score}, rank_line = #{rankLine,jdbcType=INTEGER}, " +
-            "caliber = #{caliber,jdbcType=VARCHAR}, is_deleted = #{isDeleted}, updated_at = NOW(), " +
+            "remark = #{remark,jdbcType=VARCHAR}, is_deleted = #{isDeleted}, updated_at = NOW(), " +
             "version = COALESCE(version, 0) + 1 WHERE id = #{id}")
     int updateByIdCustom(ScoreLine entity);
 

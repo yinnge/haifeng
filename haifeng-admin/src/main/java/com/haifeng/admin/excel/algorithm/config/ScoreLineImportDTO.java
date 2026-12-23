@@ -16,7 +16,7 @@ public class ScoreLineImportDTO {
     @ExcelProperty("科类")
     private String subjectType;
 
-    @ExcelProperty("分数线类型")
+    @ExcelProperty("批次")
     private String lineType;
 
     @ExcelProperty(value = "分数线", converter = ExcelIntegerConverter.class)
@@ -25,6 +25,6 @@ public class ScoreLineImportDTO {
     @ExcelProperty(value = "位次线", converter = ExcelIntegerConverter.class)
     private Integer rankLine;
 
-    @ExcelProperty("分数线口径")
-    private String caliber;
+    @ExcelProperty("备注")
+    private String remark;
 }

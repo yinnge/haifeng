@@ -80,6 +80,7 @@ public class GroupSafetyCache {
         sb.append(nz(gaokao.getGaokaoYear())).append('|')
                 .append(nz(gaokao.getGaokaoProvince())).append('|')
                 .append(nz(gaokao.getScore())).append('|')
+                .append(nz(gaokao.getPolicyBonus())).append('|')
                 .append(nz(gaokao.getRank())).append('|')
                 .append(nz(gaokao.getSubjectType())).append('|')
                 .append(nz(gaokao.getSecondSubjectType())).append('|')

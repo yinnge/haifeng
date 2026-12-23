@@ -55,7 +55,7 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             "university_id = #{universityId}, university_name = #{universityName}, city_name = #{cityName}, " +
             "year = #{year}, province = #{province}, batch = #{batch}, subject_type = #{subjectType}, " +
             "enrollment_code = #{enrollmentCode}, group_code = #{groupCode}, group_name = #{groupName}, " +
-            "description = #{description}, " +
+            "plan_type = #{planType}, description = #{description}, " +
             "updated_at = NOW() " +
             "WHERE id = #{id}")
     int updateByIdCustom(AdmissionGroup entity);
@@ -97,6 +97,7 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             "<if test='enrollmentCode != null and enrollmentCode != \"\"'>AND enrollment_code LIKE '%' || #{enrollmentCode} || '%' </if>" +
             "<if test='groupCode != null and groupCode != \"\"'>AND group_code LIKE '%' || #{groupCode} || '%' </if>" +
             "<if test='groupName != null and groupName != \"\"'>AND group_name LIKE '%' || #{groupName} || '%' </if>" +
+            "<if test='planType != null and planType != \"\"'>AND plan_type = #{planType} </if>" +
             "</where>" +
             "ORDER BY year DESC, university_id ASC, group_code ASC" +
             "</script>")
@@ -113,7 +114,12 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
                                                        @Param("requirementType") String requirementType,
                                                        @Param("enrollmentCode") String enrollmentCode,
                                                        @Param("groupCode") String groupCode,
-                                                       @Param("groupName") String groupName);
+                                                       @Param("groupName") String groupName,
+                                                       @Param("planType") String planType);
+
+    /** 统计仍被未删除专业组引用的数量（字典改名/停用/删除前校验）。 */
+    @Select("SELECT COUNT(*) FROM t_admission_group WHERE is_deleted = FALSE AND plan_type = #{planType}")
+    long countActiveByPlanType(@Param("planType") String planType);
 
     @Select("SELECT * FROM fn_recalc_all_groups()")
     Integer recalcAllGroups();
@@ -192,48 +198,65 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     // 其他未配置或格式无效的要求不视为「不限」（包括科目不在统一 7 门科目池内）。
     // 该 CASE 与科类过滤相互独立：3+3 的「不分文理」只放开科类，组内选科要求照样生效。
     // 组级查询用 EXISTS(sm) 判定「组内任一明细满足」，专业优先查询用当前行 m 判定「该明细自身满足」。
-    static String buildSubjectMatchSql(String alias, boolean existsOverDetails) {
-        String legacyMark = alias + ".subjects IN (ARRAY['文科'], ARRAY['理科'])";
-        String head = existsOverDetails
-                ? "              AND EXISTS (\n"
-                + "                SELECT 1 FROM t_admission_major_score " + alias + "\n"
-                + "                WHERE " + alias + ".group_id = g.id\n"
-                + "                  AND " + alias + ".is_deleted = FALSE\n"
-                + "                  AND CASE\n"
-                : "              AND CASE\n";
-        return head
-                + "                    WHEN " + legacyMark + "\n"
-                + "                  THEN (NULLIF(BTRIM(" + alias + ".requirement_type), '') IS NULL OR "
-                + alias + ".requirement_type IN ('不限', '必选1'))\n"
-                + "                       AND #{criteria.userSubjects}::text[] @&gt; " + alias + ".subjects\n"
-                + "                  WHEN " + alias + ".requirement_type = '不限' THEN TRUE\n"
-                + "                <if test='!criteria.unrestrictedSubjectsOnly'>\n"
-                + "                  WHEN array_ndims(" + alias + ".subjects) = 1\n"
-                + "                    AND cardinality(" + alias + ".subjects) = CASE " + alias + ".requirement_type\n"
-                + "                      WHEN '必选1' THEN 1\n"
-                + "                      WHEN '必选2' THEN 2 WHEN '2选1' THEN 2\n"
-                + "                      WHEN '必选3' THEN 3 WHEN '3选1' THEN 3\n"
-                + "                    END\n"
-                + "                    AND " + alias + ".subjects &lt;@ #{criteria.groupSubjects}::text[]\n"
-                + "                    AND cardinality(" + alias + ".subjects) = "
-                + "(SELECT COUNT(DISTINCT s.subject) FROM unnest(" + alias + ".subjects) AS s(subject))\n"
-                + "                  THEN CASE WHEN " + alias + ".requirement_type IN ('2选1', '3选1') THEN "
-                + alias + ".subjects &amp;&amp; #{criteria.userSubjects}::text[]\n"
-                + "                            ELSE #{criteria.userSubjects}::text[] @&gt; " + alias + ".subjects END\n"
-                + "                </if>\n"
-                + "                  ELSE FALSE\n"
-                + "                END\n"
-                + "            <if test='criteria.requiredSubjects != null and !criteria.requiredSubjects.isEmpty()'>\n"
-                + "                  AND " + alias + ".requirement_type IN ('必选1', '必选2', '必选3')\n"
-                + "                  AND NOT (" + legacyMark + ")\n"
-                + "                  AND " + alias
-                + ".subjects @&gt; #{criteria.requiredSubjects,typeHandler=com.haifeng.common.config.StringListTypeHandler}\n"
-                + "            </if>\n"
-                + (existsOverDetails ? "              )\n" : "");
-    }
+    // 必须为编译期常量，才能用于 @Select 注解；两份文本分别对应组级 EXISTS(sm) 与明细行 m。
+    String APP_GROUP_SUBJECT_MATCH = """
+              AND EXISTS (
+                SELECT 1 FROM t_admission_major_score sm
+                WHERE sm.group_id = g.id
+                  AND sm.is_deleted = FALSE
+                  AND CASE
+                    WHEN sm.subjects IN (ARRAY['文科'], ARRAY['理科'])
+                  THEN (NULLIF(BTRIM(sm.requirement_type), '') IS NULL OR sm.requirement_type IN ('不限', '必选1'))
+                       AND #{criteria.userSubjects}::text[] @&gt; sm.subjects
+                  WHEN sm.requirement_type = '不限' THEN TRUE
+                <if test='!criteria.unrestrictedSubjectsOnly'>
+                  WHEN array_ndims(sm.subjects) = 1
+                    AND cardinality(sm.subjects) = CASE sm.requirement_type
+                      WHEN '必选1' THEN 1
+                      WHEN '必选2' THEN 2 WHEN '2选1' THEN 2
+                      WHEN '必选3' THEN 3 WHEN '3选1' THEN 3
+                    END
+                    AND sm.subjects &lt;@ #{criteria.groupSubjects}::text[]
+                    AND cardinality(sm.subjects) = (SELECT COUNT(DISTINCT s.subject) FROM unnest(sm.subjects) AS s(subject))
+                  THEN CASE WHEN sm.requirement_type IN ('2选1', '3选1') THEN sm.subjects &amp;&amp; #{criteria.userSubjects}::text[]
+                            ELSE #{criteria.userSubjects}::text[] @&gt; sm.subjects END
+                </if>
+                  ELSE FALSE
+                END
+            <if test='criteria.requiredSubjects != null and !criteria.requiredSubjects.isEmpty()'>
+                  AND sm.requirement_type IN ('必选1', '必选2', '必选3')
+                  AND NOT (sm.subjects IN (ARRAY['文科'], ARRAY['理科']))
+                  AND sm.subjects @&gt; #{criteria.requiredSubjects,typeHandler=com.haifeng.common.config.StringListTypeHandler}
+            </if>
+              )
+            """;
 
-    String APP_GROUP_SUBJECT_MATCH = buildSubjectMatchSql("sm", true);
-    String APP_MAJOR_SUBJECT_MATCH = buildSubjectMatchSql("m", false);
+    String APP_MAJOR_SUBJECT_MATCH = """
+              AND CASE
+                    WHEN m.subjects IN (ARRAY['文科'], ARRAY['理科'])
+                  THEN (NULLIF(BTRIM(m.requirement_type), '') IS NULL OR m.requirement_type IN ('不限', '必选1'))
+                       AND #{criteria.userSubjects}::text[] @&gt; m.subjects
+                  WHEN m.requirement_type = '不限' THEN TRUE
+                <if test='!criteria.unrestrictedSubjectsOnly'>
+                  WHEN array_ndims(m.subjects) = 1
+                    AND cardinality(m.subjects) = CASE m.requirement_type
+                      WHEN '必选1' THEN 1
+                      WHEN '必选2' THEN 2 WHEN '2选1' THEN 2
+                      WHEN '必选3' THEN 3 WHEN '3选1' THEN 3
+                    END
+                    AND m.subjects &lt;@ #{criteria.groupSubjects}::text[]
+                    AND cardinality(m.subjects) = (SELECT COUNT(DISTINCT s.subject) FROM unnest(m.subjects) AS s(subject))
+                  THEN CASE WHEN m.requirement_type IN ('2选1', '3选1') THEN m.subjects &amp;&amp; #{criteria.userSubjects}::text[]
+                            ELSE #{criteria.userSubjects}::text[] @&gt; m.subjects END
+                </if>
+                  ELSE FALSE
+                END
+            <if test='criteria.requiredSubjects != null and !criteria.requiredSubjects.isEmpty()'>
+                  AND m.requirement_type IN ('必选1', '必选2', '必选3')
+                  AND NOT (m.subjects IN (ARRAY['文科'], ARRAY['理科']))
+                  AND m.subjects @&gt; #{criteria.requiredSubjects,typeHandler=com.haifeng.common.config.StringListTypeHandler}
+            </if>
+            """;
 
     // 分页、计数和安全系数候选集共用组条件。g.province 是招生省份，不是院校所在地。
     // 批次在 Java 侧解析成等值候选集，SQL 保持 batch = ANY(...) 以利用索引。
@@ -268,6 +291,9 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             </if>
             <if test='criteria.groupName != null and criteria.groupName != ""'>
               AND g.group_name LIKE '%' || #{criteria.groupName} || '%'
+            </if>
+            <if test='criteria.planTypes != null and !criteria.planTypes.isEmpty()'>
+              AND g.plan_type = ANY(#{criteria.planTypes,typeHandler=com.haifeng.common.config.StringListTypeHandler})
             </if>
             <if test='criteria.enrollmentCode != null and criteria.enrollmentCode != ""'>
               AND g.enrollment_code LIKE '%' || #{criteria.enrollmentCode} || '%'

@@ -25,6 +25,8 @@ public class AdmissionGroupCriteria {
     String cityName;
     String groupName;
     String enrollmentCode;
+    /** 招生类型筛选：同一字段内任一命中（OR），与其他条件 AND；空表示不筛选。 */
+    List<String> planTypes;
     AdmissionGroupSort sort;
     List<Location> locations;
     List<String> tags;

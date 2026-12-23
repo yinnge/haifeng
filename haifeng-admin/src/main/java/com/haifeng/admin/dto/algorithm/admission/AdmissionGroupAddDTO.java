@@ -36,6 +36,11 @@ public class AdmissionGroupAddDTO {
 
     @Size(max = 100, message = "专业组名称不能超过100个字符")
     private String groupName;
+
+    @NotBlank(message = "招生类型不能为空")
+    @Size(max = 50, message = "招生类型不能超过50个字符")
+    private String planType;
+
     /** 选科要求（subjects / requirementType）由专业明细维护，专业组取并集展示，不接受手工写入。 */
     private String description;
 }

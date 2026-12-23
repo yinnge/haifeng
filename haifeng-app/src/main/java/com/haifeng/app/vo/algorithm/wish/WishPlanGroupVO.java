@@ -23,6 +23,7 @@ public class WishPlanGroupVO {
     private String nature;
     private String groupCode;
     private String groupName;
+    private String planType;
     private String enrollmentCode;
     private Short year;
     private String province;

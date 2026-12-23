@@ -8,6 +8,7 @@ import com.haifeng.common.entity.algorithm.GaokaoBatch;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.entity.algorithm.ScoreLine;
 import com.haifeng.common.entity.algorithm.ScoreRank;
+import com.haifeng.common.enums.GaokaoProfileEnums;
 import com.haifeng.common.enums.ReformModelEnum;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.GaokaoBatchMapper;
@@ -83,8 +84,12 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
     }
 
     @Override
-    public ScoreRankVO getRank(String province, Integer year, String rawSubjectType, Integer score) {
-        validateTotalScore(province, score, "分数");
+    public ScoreRankVO getRank(String province, Integer year, String rawSubjectType,
+                               Integer score, Integer policyBonus) {
+        int bonus = policyBonus != null ? policyBonus : 0;
+        int totalScore = score + bonus;
+        validateTotalScore(province, totalScore, "投档总分");
+        // 一分一段表按「含政策性照顾加分」的投档总分排序，不能用文化分直接查
         // 位次表按科类存储；前端传科类时原样使用，传首选科目原值（物理/化学…）时按改革模式转换
         String subjectType = toCategory(province, year, rawSubjectType);
         // 1. 先查当年数据
@@ -93,7 +98,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                         .eq(ScoreRank::getProvince, province)
                         .eq(ScoreRank::getYear, year.shortValue())
                         .eq(ScoreRank::getSubjectType, subjectType)
-                        .eq(ScoreRank::getScore, score.shortValue())
+                        .eq(ScoreRank::getScore, (short) totalScore)
                         .eq(ScoreRank::getIsDeleted, false)
         );
 
@@ -103,7 +108,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                     new LambdaQueryWrapper<ScoreRank>()
                             .eq(ScoreRank::getProvince, province)
                             .eq(ScoreRank::getSubjectType, subjectType)
-                            .eq(ScoreRank::getScore, score.shortValue())
+                            .eq(ScoreRank::getScore, (short) totalScore)
                             .eq(ScoreRank::getIsDeleted, false)
                             .ge(ScoreRank::getYear, (short) (year - 5))
                             .lt(ScoreRank::getYear, year.shortValue())
@@ -116,6 +121,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
 
             rank = fallback.get(0);
             return ScoreRankVO.builder()
+                    .totalScore(totalScore)
                     .rank(rank.getRank())
                     .sameScoreCount(rank.getSameScoreCount())
                     .dataYear(rank.getYear().intValue())
@@ -123,6 +129,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
         }
 
         return ScoreRankVO.builder()
+                .totalScore(totalScore)
                 .rank(rank.getRank())
                 .sameScoreCount(rank.getSameScoreCount())
                 .dataYear(year)
@@ -170,9 +177,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                 new LambdaQueryWrapper<GaokaoBatch>()
                         .eq(GaokaoBatch::getProvince, province)
                         .eq(GaokaoBatch::getYear, year)
-                        .orderByAsc(GaokaoBatch::getSortNo)
-                        .orderByAsc(GaokaoBatch::getBatchCode)
-                        .orderByAsc(GaokaoBatch::getStage)
+                        .orderByAsc(GaokaoBatch::getBatchName)
         );
         if (batches == null || batches.isEmpty()) {
             return Collections.emptyList();
@@ -228,6 +233,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                     dto.getGaokaoProvince(), unifiedYear);
             validateSubjects(dto, reformModel, dto.getGaokaoProvince());
             validateScores(dto, dto.getGaokaoProvince());
+            validateEnums(dto);
 
             MemberGaokao entity = convertToEntity(dto, unifiedYear);
             entity.setId(SnowflakeIdGenerator.nextId());
@@ -236,7 +242,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
             entity.setCreatedAt(OffsetDateTime.now());
             entity.setUpdatedAt(OffsetDateTime.now());
             if (dto.getScore() != null && dto.getBatchLineScore() != null) {
-                entity.setScoreAboveLine(dto.getScore() - dto.getBatchLineScore());
+                entity.setScoreAboveLine(effectiveTotalScore(dto) - dto.getBatchLineScore());
             }
             memberGaokaoMapper.insert(entity);
             log.info("创建高考档案成功: memberId={}, archiveId={}", memberId, entity.getId());
@@ -268,6 +274,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                     existing.getGaokaoProvince(), unifiedYear);
             validateSubjects(dto, reformModel, existing.getGaokaoProvince());
             validateScores(dto, existing.getGaokaoProvince());
+            validateEnums(dto);
 
             updateExistingFromDto(existing, dto, reformModel, unifiedYear);
             existing.setUpdatedAt(OffsetDateTime.now());
@@ -372,8 +379,13 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
      * </ul>
      */
     private void validateScores(GaokaoArchiveSaveDTO dto, String province) {
-        validateTotalScore(province, dto.getScore(), "高考总分");
+        validateTotalScore(province, dto.getScore(), "高考文化总分");
         validateTotalScore(province, dto.getBatchLineScore(), "批次省控线");
+        if (dto.getPolicyBonus() != null && (dto.getPolicyBonus() < 0 || dto.getPolicyBonus() > 50)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "政策加分须在0-50之间");
+        }
+        // 一分一段表按含加分总分口径，投档总分同样不能超过该省满分
+        validateTotalScore(province, effectiveTotalScore(dto), "投档总分");
 
         if (dto.getScoreTechnology() != null && !provinceReformService.getSubjectPool(province).contains(TECHNOLOGY)) {
             throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), province + "选考科目不含技术，不能填写技术成绩");
@@ -388,7 +400,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
 
         checkRange("语文成绩" + hint, dto.getScoreChinese(), mainMin, mainMax);
         checkRange("数学成绩" + hint, dto.getScoreMath(), mainMin, mainMax);
-        checkRange("外语成绩" + hint, dto.getScoreEnglish(), mainMin, mainMax);
+        checkRange("外语成绩" + hint, dto.getScoreForeignLanguage(), mainMin, mainMax);
         checkRange("物理分数" + hint, dto.getScorePhysics(), electiveMin, electiveMax);
         checkRange("化学分数" + hint, dto.getScoreChemistry(), electiveMin, electiveMax);
         checkRange("生物分数" + hint, dto.getScoreBiology(), electiveMin, electiveMax);
@@ -396,6 +408,26 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
         checkRange("历史分数" + hint, dto.getScoreHistory(), electiveMin, electiveMax);
         checkRange("地理分数" + hint, dto.getScoreGeography(), electiveMin, electiveMax);
         checkRange("技术分数" + hint, dto.getScoreTechnology(), electiveMin, electiveMax);
+    }
+
+    /** 校验所有受控取值字段（与 DB CHECK 约束、GaokaoProfileEnums 保持一致） */
+    private void validateEnums(GaokaoArchiveSaveDTO dto) {
+        GaokaoProfileEnums.validate("vision_type", dto.getVisionType());
+        GaokaoProfileEnums.validate("oral_exam_level", dto.getOralExamLevel());
+        GaokaoProfileEnums.validate("hearing", dto.getHearing());
+        GaokaoProfileEnums.validate("infectious_disease", dto.getInfectiousDisease());
+        GaokaoProfileEnums.validate("marital_status", dto.getMaritalStatus());
+        GaokaoProfileEnums.validate("ethnicity", dto.getEthnicity());
+        GaokaoProfileEnums.validate("political_status", dto.getPoliticalStatus());
+        GaokaoProfileEnums.validate("household_type", dto.getHouseholdType());
+        GaokaoProfileEnums.validate("special_plan_signup_status", dto.getSpecialPlanSignupStatus());
+        GaokaoProfileEnums.validate("rank_source", dto.getRankSource());
+        GaokaoProfileEnums.validate("political_review_status", dto.getPoliticalReviewStatus());
+    }
+
+    /** 投档总分 = 文化总分 + 政策性照顾加分（缺失按 0 处理） */
+    private int effectiveTotalScore(GaokaoArchiveSaveDTO dto) {
+        return dto.getScore() + (dto.getPolicyBonus() != null ? dto.getPolicyBonus() : 0);
     }
 
     /** 总分类分数不能超过该省满分 */
@@ -425,13 +457,15 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                 .gaokaoYear(unifiedYear)
                 .gaokaoProvince(dto.getGaokaoProvince())
                 .score(dto.getScore())
+                .policyBonus(dto.getPolicyBonus())
                 .rank(dto.getRank())
+                .rankSource(dto.getRankSource())
                 .subjectType(dto.getSubjectType())
                 .secondSubjectType(dto.getSecondSubjectType())
                 .thirdSubjectType(dto.getThirdSubjectType())
                 .scoreChinese(dto.getScoreChinese())
                 .scoreMath(dto.getScoreMath())
-                .scoreEnglish(dto.getScoreEnglish())
+                .scoreForeignLanguage(dto.getScoreForeignLanguage())
                 .scorePhysics(dto.getScorePhysics())
                 .scoreChemistry(dto.getScoreChemistry())
                 .scoreBiology(dto.getScoreBiology())
@@ -440,21 +474,38 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                 .scoreGeography(dto.getScoreGeography())
                 .scoreTechnology(dto.getScoreTechnology())
                 .foreignLanguage(dto.getForeignLanguage())
+                .oralExamLevel(dto.getOralExamLevel())
+                .visionType(dto.getVisionType())
                 .isColorBlind(dto.getIsColorBlind())
                 .isColorWeak(dto.getIsColorWeak())
+                .isSingleColorRecognizable(dto.getIsSingleColorRecognizable())
                 .visionLeft(dto.getVisionLeft())
                 .visionRight(dto.getVisionRight())
                 .hasSmellDisorder(dto.getHasSmellDisorder())
+                .hearing(dto.getHearing())
+                .infectiousDisease(dto.getInfectiousDisease())
                 .heightCm(dto.getHeightCm())
                 .weightKg(dto.getWeightKg())
                 .isLeftHanded(dto.getIsLeftHanded())
                 .hasTattoo(dto.getHasTattoo())
                 .hasScar(dto.getHasScar())
                 .hasStutter(dto.getHasStutter())
+                .fitness50m(dto.getFitness50m())
+                .fitnessLongJump(dto.getFitnessLongJump())
+                .fitness1000m(dto.getFitness1000m())
+                .fitnessPullup(dto.getFitnessPullup())
                 .isFreshGraduate(dto.getIsFreshGraduate())
+                .ethnicity(dto.getEthnicity())
+                .birthDate(dto.getBirthDate())
+                .maritalStatus(dto.getMaritalStatus())
                 .politicalStatus(dto.getPoliticalStatus())
                 .householdType(dto.getHouseholdType())
                 .isPovertyCounty(dto.getIsPovertyCounty())
+                .householdCountyCode(dto.getHouseholdCountyCode())
+                .schoolCountyCode(dto.getSchoolCountyCode())
+                .localStudyYears(dto.getLocalStudyYears())
+                .guardianHouseholdSame(dto.getGuardianHouseholdSame())
+                .specialPlanSignupStatus(dto.getSpecialPlanSignupStatus())
                 .batch(dto.getBatch())
                 .batchDataYear(dto.getBatchDataYear())
                 .batchLineScore(dto.getBatchLineScore())
@@ -474,6 +525,10 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                 .familyResources(dto.getFamilyResources())
                 .careerDevPath(dto.getCareerDevPath())
                 .rejectedDirections(dto.getRejectedDirection())
+                .intendedMajor(dto.getIntendedMajor())
+                .targetCity(dto.getTargetCity())
+                .budgetTotal(dto.getBudgetTotal())
+                .acceptAbroad(dto.getAcceptAbroad())
                 .build();
     }
 
@@ -485,14 +540,16 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                                        short unifiedYear) {
         existing.setGaokaoYear(unifiedYear);
         existing.setScore(dto.getScore());
+        existing.setPolicyBonus(dto.getPolicyBonus());
         existing.setRank(dto.getRank());
+        existing.setRankSource(dto.getRankSource());
         existing.setReformModel(reformModel);
         existing.setSubjectType(dto.getSubjectType());
         existing.setSecondSubjectType(dto.getSecondSubjectType());
         existing.setThirdSubjectType(dto.getThirdSubjectType());
         existing.setScoreChinese(dto.getScoreChinese());
         existing.setScoreMath(dto.getScoreMath());
-        existing.setScoreEnglish(dto.getScoreEnglish());
+        existing.setScoreForeignLanguage(dto.getScoreForeignLanguage());
         existing.setScorePhysics(dto.getScorePhysics());
         existing.setScoreChemistry(dto.getScoreChemistry());
         existing.setScoreBiology(dto.getScoreBiology());
@@ -501,21 +558,38 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
         existing.setScoreGeography(dto.getScoreGeography());
         existing.setScoreTechnology(dto.getScoreTechnology());
         existing.setForeignLanguage(dto.getForeignLanguage());
+        existing.setOralExamLevel(dto.getOralExamLevel());
+        existing.setVisionType(dto.getVisionType());
         existing.setIsColorBlind(dto.getIsColorBlind());
         existing.setIsColorWeak(dto.getIsColorWeak());
+        existing.setIsSingleColorRecognizable(dto.getIsSingleColorRecognizable());
         existing.setVisionLeft(dto.getVisionLeft());
         existing.setVisionRight(dto.getVisionRight());
         existing.setHasSmellDisorder(dto.getHasSmellDisorder());
+        existing.setHearing(dto.getHearing());
+        existing.setInfectiousDisease(dto.getInfectiousDisease());
         existing.setHeightCm(dto.getHeightCm());
         existing.setWeightKg(dto.getWeightKg());
         existing.setIsLeftHanded(dto.getIsLeftHanded());
         existing.setHasTattoo(dto.getHasTattoo());
         existing.setHasScar(dto.getHasScar());
         existing.setHasStutter(dto.getHasStutter());
+        existing.setFitness50m(dto.getFitness50m());
+        existing.setFitnessLongJump(dto.getFitnessLongJump());
+        existing.setFitness1000m(dto.getFitness1000m());
+        existing.setFitnessPullup(dto.getFitnessPullup());
         existing.setIsFreshGraduate(dto.getIsFreshGraduate());
+        existing.setEthnicity(dto.getEthnicity());
+        existing.setBirthDate(dto.getBirthDate());
+        existing.setMaritalStatus(dto.getMaritalStatus());
         existing.setPoliticalStatus(dto.getPoliticalStatus());
         existing.setHouseholdType(dto.getHouseholdType());
         existing.setIsPovertyCounty(dto.getIsPovertyCounty());
+        existing.setHouseholdCountyCode(dto.getHouseholdCountyCode());
+        existing.setSchoolCountyCode(dto.getSchoolCountyCode());
+        existing.setLocalStudyYears(dto.getLocalStudyYears());
+        existing.setGuardianHouseholdSame(dto.getGuardianHouseholdSame());
+        existing.setSpecialPlanSignupStatus(dto.getSpecialPlanSignupStatus());
         existing.setBatch(dto.getBatch());
         existing.setBatchDataYear(dto.getBatchDataYear());
         existing.setBatchLineScore(dto.getBatchLineScore());
@@ -535,8 +609,12 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
         existing.setFamilyResources(dto.getFamilyResources());
         existing.setCareerDevPath(dto.getCareerDevPath());
         existing.setRejectedDirections(dto.getRejectedDirection());
+        existing.setIntendedMajor(dto.getIntendedMajor());
+        existing.setTargetCity(dto.getTargetCity());
+        existing.setBudgetTotal(dto.getBudgetTotal());
+        existing.setAcceptAbroad(dto.getAcceptAbroad());
         if (dto.getScore() != null && dto.getBatchLineScore() != null) {
-            existing.setScoreAboveLine(dto.getScore() - dto.getBatchLineScore());
+            existing.setScoreAboveLine(effectiveTotalScore(dto) - dto.getBatchLineScore());
         }
     }
 
@@ -549,14 +627,16 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                 .gaokaoYear(entity.getGaokaoYear())
                 .gaokaoProvince(entity.getGaokaoProvince())
                 .score(entity.getScore())
+                .policyBonus(entity.getPolicyBonus())
                 .rank(entity.getRank())
+                .rankSource(entity.getRankSource())
                 .reformModel(entity.getReformModel())
                 .subjectType(entity.getSubjectType())
                 .secondSubjectType(entity.getSecondSubjectType())
                 .thirdSubjectType(entity.getThirdSubjectType())
                 .scoreChinese(entity.getScoreChinese())
                 .scoreMath(entity.getScoreMath())
-                .scoreEnglish(entity.getScoreEnglish())
+                .scoreForeignLanguage(entity.getScoreForeignLanguage())
                 .scorePhysics(entity.getScorePhysics())
                 .scoreChemistry(entity.getScoreChemistry())
                 .scoreBiology(entity.getScoreBiology())
@@ -565,21 +645,38 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                 .scoreGeography(entity.getScoreGeography())
                 .scoreTechnology(entity.getScoreTechnology())
                 .foreignLanguage(entity.getForeignLanguage())
+                .oralExamLevel(entity.getOralExamLevel())
+                .visionType(entity.getVisionType())
                 .isColorBlind(entity.getIsColorBlind())
                 .isColorWeak(entity.getIsColorWeak())
+                .isSingleColorRecognizable(entity.getIsSingleColorRecognizable())
                 .visionLeft(entity.getVisionLeft())
                 .visionRight(entity.getVisionRight())
                 .hasSmellDisorder(entity.getHasSmellDisorder())
+                .hearing(entity.getHearing())
+                .infectiousDisease(entity.getInfectiousDisease())
                 .heightCm(entity.getHeightCm())
                 .weightKg(entity.getWeightKg())
                 .isLeftHanded(entity.getIsLeftHanded())
                 .hasTattoo(entity.getHasTattoo())
                 .hasScar(entity.getHasScar())
                 .hasStutter(entity.getHasStutter())
+                .fitness50m(entity.getFitness50m())
+                .fitnessLongJump(entity.getFitnessLongJump())
+                .fitness1000m(entity.getFitness1000m())
+                .fitnessPullup(entity.getFitnessPullup())
                 .isFreshGraduate(entity.getIsFreshGraduate())
+                .ethnicity(entity.getEthnicity())
+                .birthDate(entity.getBirthDate())
+                .maritalStatus(entity.getMaritalStatus())
                 .politicalStatus(entity.getPoliticalStatus())
                 .householdType(entity.getHouseholdType())
                 .isPovertyCounty(entity.getIsPovertyCounty())
+                .householdCountyCode(entity.getHouseholdCountyCode())
+                .schoolCountyCode(entity.getSchoolCountyCode())
+                .localStudyYears(entity.getLocalStudyYears())
+                .guardianHouseholdSame(entity.getGuardianHouseholdSame())
+                .specialPlanSignupStatus(entity.getSpecialPlanSignupStatus())
                 .batch(entity.getBatch())
                 .batchDataYear(entity.getBatchDataYear())
                 .batchLineScore(entity.getBatchLineScore())
@@ -600,6 +697,10 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                 .familyResources(entity.getFamilyResources())
                 .careerDevPath(entity.getCareerDevPath())
                 .rejectedDirections(entity.getRejectedDirections())
+                .intendedMajor(entity.getIntendedMajor())
+                .targetCity(entity.getTargetCity())
+                .budgetTotal(entity.getBudgetTotal())
+                .acceptAbroad(entity.getAcceptAbroad())
                 .build();
     }
 }

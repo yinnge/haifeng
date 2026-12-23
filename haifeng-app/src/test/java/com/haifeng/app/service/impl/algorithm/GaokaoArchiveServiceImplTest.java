@@ -151,10 +151,58 @@ class GaokaoArchiveServiceImplTest {
 
     @Test
     void rankLookupRejectsScoreAboveProvinceFullMark() {
-        assertThatThrownBy(() -> service.getRank("上海", 2026, "不分文理", 661))
+        assertThatThrownBy(() -> service.getRank("上海", 2026, "不分文理", 661, null))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("分数不能大于660");
+                .hasMessageContaining("投档总分不能大于660");
         verify(scoreRankMapper, never()).selectOne(any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void rankLookupUsesTotalScoreWithPolicyBonus() {
+        ScoreRank rank = new ScoreRank();
+        rank.setRank(1200);
+        rank.setSameScoreCount(35);
+        rank.setYear((short) 2026);
+        when(scoreRankMapper.selectOne(any())).thenReturn(rank);
+
+        var result = service.getRank("广东", 2026, "物理类", 600, 10);
+
+        assertThat(result.getTotalScore()).isEqualTo(610);
+        assertThat(result.getRank()).isEqualTo(1200);
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ScoreRank>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(scoreRankMapper).selectOne(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("score");
+        assertThat(captor.getValue().getParamNameValuePairs().values()).contains((short) 610);
+    }
+
+    @Test
+    void policyBonusRejectsTotalAboveProvinceFullMark() {
+        GaokaoArchiveSaveDTO dto = dto("上海", 655, "物理", "化学", "生物");
+        dto.setPolicyBonus(10);
+        assertRejected(dto, "投档总分不能大于660");
+    }
+
+    @Test
+    void saveArchiveComputesScoreAboveLineWithPolicyBonus() {
+        GaokaoArchiveSaveDTO dto = dto("广东", 600, "物理", "化学", "生物");
+        dto.setPolicyBonus(10);
+
+        service.saveArchive(dto);
+
+        ArgumentCaptor<MemberGaokao> saved = ArgumentCaptor.forClass(MemberGaokao.class);
+        verify(memberMapper).insert(saved.capture());
+        assertThat(saved.getValue().getPolicyBonus()).isEqualTo(10);
+        assertThat(saved.getValue().getScoreAboveLine()).isEqualTo(210);
+        assertThat(saved.getValue().effectiveTotalScore()).isEqualTo(610);
+    }
+
+    @Test
+    void saveArchiveRejectsInvalidEnumValue() {
+        GaokaoArchiveSaveDTO dto = dto("广东", 600, "物理", "化学", "生物");
+        dto.setVisionType("不合法视力类型");
+        assertRejected(dto, "vision_type取值不合法");
     }
 
     private void assertRejected(GaokaoArchiveSaveDTO dto, String message) {

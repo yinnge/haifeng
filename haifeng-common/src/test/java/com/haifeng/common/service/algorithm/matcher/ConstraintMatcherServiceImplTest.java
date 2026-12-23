@@ -43,7 +43,7 @@ class ConstraintMatcherServiceImplTest {
         when(dictMapper.selectActiveList()).thenReturn(List.of(
                 rule("MATH_LOW", "score_math", "LT", "120", null, null, null),
                 // 附加条件引用单科：同样整条跳过
-                rule("MALE_LOW_EN", "gender", "EQ", "男", "score_english", "LT", "100"),
+                rule("MALE_LOW_EN", "gender", "EQ", "男", "score_foreign_language", "LT", "100"),
                 // NE 遇到 null 会返回 true：若只把单科值置空会被误判为触发
                 rule("PHY_NE", "score_physics", "NE", "100", null, null, null),
                 rule("COLOR_BLIND", "is_color_blind", "IS_TRUE", null, null, null, null)));
@@ -67,7 +67,7 @@ class ConstraintMatcherServiceImplTest {
 
     private static MemberGaokao archive(String province) {
         return MemberGaokao.builder().gaokaoProvince(province).gender("男").isColorBlind(true)
-                .scoreMath(110).scoreEnglish(90).scorePhysics(80).build();
+                .scoreMath(110).scoreForeignLanguage(90).scorePhysics(80).build();
     }
 
     private static ConstraintDict rule(String code, String field, String op, String value,

@@ -45,6 +45,9 @@ public class AdmissionGroup {
 
     private String groupName;
 
+    /** 招生类型（中文统一命名，来源于 t_plan_type_dict.plan_type；历史数据可为空） */
+    private String planType;
+
     @TableField(typeHandler = StringListTypeHandler.class)
     private List<String> subjects;
 

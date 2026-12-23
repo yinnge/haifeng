@@ -28,8 +28,8 @@ public class ScoreLineQueryDTO extends BasePageQueryDTO {
 
     private Integer rankLine;
 
-    @Size(max = 20, message = "分数线口径长度不能超过20")
-    private String caliber;
+    @Size(max = 200, message = "备注长度不能超过200")
+    private String remark;
 
     private Boolean isDeleted;
 }

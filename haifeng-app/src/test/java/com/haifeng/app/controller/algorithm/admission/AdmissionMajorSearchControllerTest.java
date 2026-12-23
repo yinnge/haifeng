@@ -228,7 +228,7 @@ class AdmissionMajorSearchControllerTest {
         long universityId = 1_963_748_291_054_372_866L;
         Page<AdmissionMajorSearchPageVO> page = new Page<>(1, 10, 1);
         page.setRecords(List.of(new AdmissionMajorSearchPageVO(major, 21, universityId, "示例大学",
-                "001", "物理组", "1234", BATCH, (short) 2025, true, 35, 50, null)));
+                "001", "物理组", "国家专项", "1234", BATCH, (short) 2025, true, 35, 50, null)));
         when(service.searchMajors(any(AdmissionGroupQueryDTO.class))).thenReturn(page);
 
         mvc.perform(get(SEARCH_PATH).param("batch", BATCH))
