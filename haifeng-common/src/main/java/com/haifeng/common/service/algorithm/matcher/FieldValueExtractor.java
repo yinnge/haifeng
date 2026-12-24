@@ -67,8 +67,6 @@ public class FieldValueExtractor {
 
         // 选科
         FIELD_GETTERS.put("subject_type", MemberGaokao::getSubjectType);
-        FIELD_GETTERS.put("second_subject_type", MemberGaokao::getSecondSubjectType);
-        FIELD_GETTERS.put("third_subject_type", MemberGaokao::getThirdSubjectType);
 
         // 高考基本信息
         FIELD_GETTERS.put("gender", MemberGaokao::getGender);
@@ -99,25 +97,12 @@ public class FieldValueExtractor {
         FIELD_GETTERS.put("score_above_line", MemberGaokao::getScoreAboveLine);
 
         // 考生画像与约束条件
-        FIELD_GETTERS.put("other_health_conditions", MemberGaokao::getOtherHealthConditions);
         FIELD_GETTERS.put("political_review_status", MemberGaokao::getPoliticalReviewStatus);
         FIELD_GETTERS.put("tuition_affordability", MemberGaokao::getTuitionAffordability);
         FIELD_GETTERS.put("intended_major", MemberGaokao::getIntendedMajor);
         FIELD_GETTERS.put("target_city", MemberGaokao::getTargetCity);
         FIELD_GETTERS.put("budget_total", MemberGaokao::getBudgetTotal);
         FIELD_GETTERS.put("accept_abroad", MemberGaokao::getAcceptAbroad);
-        FIELD_GETTERS.put("accept_grassroot", MemberGaokao::getAcceptGrassroot);
-        FIELD_GETTERS.put("accept_shift_work", MemberGaokao::getAcceptShiftWork);
-        FIELD_GETTERS.put("accept_night_work", MemberGaokao::getAcceptNightWork);
-        FIELD_GETTERS.put("accept_business_trip", MemberGaokao::getAcceptBusinessTrip);
-        FIELD_GETTERS.put("accept_relocation", MemberGaokao::getAcceptRelocation);
-        FIELD_GETTERS.put("interest_direction", MemberGaokao::getInterestDirection);
-        FIELD_GETTERS.put("rejected_industries", MemberGaokao::getRejectedIndustries);
-        FIELD_GETTERS.put("stay_in_province", MemberGaokao::getStayInProvince);
-        FIELD_GETTERS.put("family_resources", MemberGaokao::getFamilyResources);
-        FIELD_GETTERS.put("career_dev_path", MemberGaokao::getCareerDevPath);
-        FIELD_GETTERS.put("rejected_directions", MemberGaokao::getRejectedDirections);
-        FIELD_GETTERS.put("personality_traits", MemberGaokao::getPersonalityTraits);
     }
 
     /**
