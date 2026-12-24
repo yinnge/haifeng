@@ -47,7 +47,13 @@ public class ConstraintDictServiceImpl implements ConstraintDictService {
             "gaokao_year", "gaokao_province", "score", "policy_bonus", "rank", "rank_source", "reform_model",
             "batch", "batch_data_year", "batch_line_score", "score_above_line",
             "political_review_status", "tuition_affordability",
-            "intended_major", "target_city", "budget_total", "accept_abroad"
+            "intended_major", "target_city", "budget_total", "accept_abroad",
+            "second_subject_type", "third_subject_type",
+            "other_health_conditions", "accept_grassroot", "accept_shift_work",
+            "accept_night_work", "accept_business_trip", "accept_relocation",
+            "interest_direction", "rejected_industries", "stay_in_province",
+            "family_resources", "career_dev_path", "rejected_directions",
+            "personality_traits"
     );
 
     @Override
