@@ -20,7 +20,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/admin/algorithm/admission/plan-type")
 @RequiredArgsConstructor
-@RequireAdminModule("algo_admission_grp")
+@RequireAdminModule("algo_admission_plan_type")
 public class PlanTypeDictController {
 
     private final PlanTypeDictService planTypeDictService;

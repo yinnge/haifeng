@@ -353,7 +353,6 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         Map<String, String> groupPlanTypes = new HashMap<>();
         Map<AdmissionImportDTO, Integer> rowNumMap = new HashMap<>();
 
-        Set<String> validBatches = Set.of("本科批", "提前批", "专科批");
         Set<String> validEduLevels = Set.of("本科", "专科");
         Set<String> validProvinces = Set.of(
                 "北京", "天津", "河北", "山西", "内蒙古", "辽宁", "吉林", "黑龙江",
@@ -441,6 +440,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             if (uniName.length() > 50) {
                 errors.add("第" + rowNum + "行: 大学名长度不能超过50");
             }
+            if (batch.length() > 50) {
+                errors.add("第" + rowNum + "行: 批次长度不能超过50");
+            }
             if (dto.getEnrollmentCode() != null && dto.getEnrollmentCode().length() > 30) {
                 errors.add("第" + rowNum + "行: 省招代码长度不能超过30");
             }
@@ -503,10 +505,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 errors.add("第" + rowNum + "行: 省份[" + province + "]不合法");
             }
 
-            // ---- 批次枚举 ----
-            if (!validBatches.contains(batch)) {
-                errors.add("第" + rowNum + "行: 批次[" + batch + "]不合法，只允许：本科批/提前批/专科批");
-            }
+            // 批次支持自定义，仅校验非空与长度（对齐 t_admission_group.batch varchar(50)）
 
             // ---- 科类枚举 + 与该省该分数年份改革模式一致 ----
             // 省份/年份本身不合法时只校验枚举，避免按"传统文理"兜底给出误导性提示
