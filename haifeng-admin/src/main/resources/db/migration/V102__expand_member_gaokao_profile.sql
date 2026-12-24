@@ -53,23 +53,23 @@ ALTER TABLE t_member_gaokao
         END
     );
 
--- 政治面貌 / 户籍类型：兼容旧枚举值，统一到受控取值
+-- 政治面貌 / 户籍类型：兼容旧枚举值，统一到受控取值；空串/空白归一化为 NULL（存量表单可能落 ''，CHECK 不接受空串）
 UPDATE t_member_gaokao
-   SET political_status = CASE political_status
+   SET political_status = CASE NULLIF(BTRIM(political_status), '')
            WHEN '中共党员' THEN '党员'
            WHEN '中共预备党员' THEN '预备党员'
            WHEN '共青团员' THEN '团员'
-           ELSE political_status
-       END
- WHERE political_status IN ('中共党员', '中共预备党员', '共青团员');
-
-UPDATE t_member_gaokao
-   SET household_type = CASE household_type
+           ELSE NULLIF(BTRIM(political_status), '')
+       END,
+       household_type = CASE NULLIF(BTRIM(household_type), '')
            WHEN '城镇' THEN '城镇户籍'
            WHEN '农村' THEN '农村户籍'
-           ELSE household_type
+           ELSE NULLIF(BTRIM(household_type), '')
        END
- WHERE household_type IN ('城镇', '农村');
+ WHERE political_status IS DISTINCT FROM NULLIF(BTRIM(political_status), '')
+    OR household_type IS DISTINCT FROM NULLIF(BTRIM(household_type), '')
+    OR political_status IN ('中共党员', '中共预备党员', '共青团员')
+    OR household_type IN ('城镇', '农村');
 
 -- ==================== 二、新增字段 ====================
 

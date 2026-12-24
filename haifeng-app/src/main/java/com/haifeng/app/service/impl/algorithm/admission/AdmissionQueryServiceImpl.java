@@ -92,8 +92,8 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         int page = dto.getPage();
         int size = dto.getSize();
         long offset = (page - 1L) * size;
-        AdmissionGroupSort sort = criteria.getSort();
-        boolean sortBySafety = sort == null || sort.isSafety();
+        AdmissionGroupSort sort = criteria.getSort() == null ? AdmissionGroupSort.SAFETY_ASC : criteria.getSort();
+        boolean sortBySafety = sort.isSafety();
 
         List<AdmissionGroup> groups;
         Map<Integer, SafetyCalcResult> precomputedMaxSafety;
@@ -187,9 +187,8 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     private AdmissionGroupCriteria buildCriteria(AdmissionGroupQueryDTO dto, MemberGaokao gaokao,
                                                  AdmissionGroupConfigService.Snapshot config) {
         AdmissionSubjectFilters.Profile subjects = subjectFilters.resolve(gaokao);
-        List<String> required = subjects.validateRequiredSubjects(dto.getRequiredSubjects(), dto.isUnrestrictedSubjectsOnly());
-        AdmissionConstraintFilters.Selection constraints = constraintFilters.resolve(
-                dto.getIncludeConstraintCodes(), dto.getExcludeConstraintCodes());
+        List<String> required = subjects.validateRequiredSubjects(dto.getRequiredSubjects());
+        AdmissionGroupSort sort = dto.getSort() == null ? AdmissionGroupSort.SAFETY_ASC : dto.getSort();
         String province = gaokao.getGaokaoProvince();
         String batchAliases = SubjectsArrayConverter.toPgArrayLiteral(batchAliasResolver.resolve(province, dto.getBatch()));
         String userSubjects = SubjectsArrayConverter.toPgArrayLiteral(subjects.comparableSubjects());
@@ -205,13 +204,11 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .subjectCategories(SubjectCategoryUtil.visibleGroupCategories(subjects.subjectCategory()))
                 .userSubjects(userSubjects == null ? "{}" : userSubjects)
                 .groupSubjects(groupSubjects == null ? "{}" : groupSubjects)
-                .unrestrictedSubjectsOnly(dto.isUnrestrictedSubjectsOnly()).requiredSubjects(required)
-                .includeConstraintNames(constraints.includeNames()).excludeConstraintNames(constraints.excludeNames())
+                .requiredSubjects(required)
                 .minTuition(dto.getMinTuition()).maxTuition(dto.getMaxTuition())
-                .universityName(dto.getUniversityName()).cityName(dto.getCityName())
-                .groupName(dto.getGroupName()).enrollmentCode(dto.getEnrollmentCode())
+                .universityName(dto.getUniversityName()).majorName(dto.getMajorName()).cityName(dto.getCityName())
                 .planTypes(planTypeFilters.resolve(dto.getPlanTypes()))
-                .sort(dto.getSort())
+                .sort(sort)
                 .locations(locations == null ? null : locations.stream()
                         .map(location -> new AdmissionGroupCriteria.Location(location.getProvinceName(), location.getCities()))
                         .toList())
@@ -564,6 +561,13 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         if (best != null) {
             return new GroupSafetyCalculation(best, true);
         }
+        // 新组与断档严格区分：组内所有专业均无历史录取条目 = 首年招生，概率不可用，
+        // 不能进入 ScoreBasedCalculator 的断档检测，也不与「有历史但数据不足」混为一谈。
+        boolean anyHistory = majors.stream()
+                .anyMatch(major -> admissionHistory.hasHistory(major, group.getYear()));
+        if (!anyHistory) {
+            return new GroupSafetyCalculation(SafetyCalcResult.firstYear(), true);
+        }
         return new GroupSafetyCalculation(SafetyCalcResult.insufficient(firstInsufficientReason != null
                 ? firstInsufficientReason : "组内专业均缺少历史数据"), true);
     }
@@ -757,6 +761,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .safetyLevel(maxSafety.getSafetyLevel())
                 .levelShort(maxSafety.getLevelShort())
                 .safetyDescription(maxSafety.getSafetyDescription())
+                .firstYear(maxSafety.isFirstYear())
                 .universityName(group.getUniversityName())
                 .universityImageUrl(university != null ? university.getImageUrl() : null)
                 .provinceName(university != null ? university.getProvinceName() : null)

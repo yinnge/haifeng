@@ -2,11 +2,16 @@ package com.haifeng.app.service.impl.algorithm.admission;
 
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
+import com.haifeng.common.entity.algorithm.teacher.TeacherStudent;
+import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.MemberGaokaoMapper;
+import com.haifeng.common.mapper.algorithm.teacher.TeacherStudentMapper;
+import com.haifeng.common.response.ResultCode;
 import com.haifeng.common.service.algorithm.ProvinceReformService;
 import com.haifeng.common.util.SecurityUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -29,6 +34,7 @@ import org.springframework.util.StringUtils;
 public class GuestArchiveResolver {
 
     private final MemberGaokaoMapper memberGaokaoMapper;
+    private final TeacherStudentMapper teacherStudentMapper;
     private final ProvinceReformService provinceReformService;
 
     /**
@@ -36,6 +42,25 @@ public class GuestArchiveResolver {
      */
     public MemberGaokao resolve(GuestArchiveQueryDTO dto, short unifiedYear) {
         Long memberId = SecurityUtil.getCurrentMemberId();
+
+        // 教师代填：显式指定学生时，以该学生档案为唯一口径（严格校验教师归属），
+        // 不受教师本人档案或其它游客参数干扰。
+        if (dto != null && dto.getStudentId() != null) {
+            if (memberId == null) {
+                throw new BusinessException(ResultCode.TEACHER_STUDENT_NOT_FOUND);
+            }
+            TeacherStudent student = teacherStudentMapper.selectById(dto.getStudentId());
+            if (student == null || !memberId.equals(student.getTeacherId())) {
+                throw new BusinessException(ResultCode.TEACHER_STUDENT_NOT_FOUND);
+            }
+            MemberGaokao fromStudent = new MemberGaokao();
+            BeanUtils.copyProperties(student, fromStudent);
+            fromStudent.setId(null);
+            fromStudent.setMemberId(memberId);
+            fromStudent.setGaokaoYear(unifiedYear);
+            return fromStudent;
+        }
+
         MemberGaokao archive = null;
         if (memberId != null) {
             MemberGaokao stored = memberGaokaoMapper.selectByMemberId(memberId);

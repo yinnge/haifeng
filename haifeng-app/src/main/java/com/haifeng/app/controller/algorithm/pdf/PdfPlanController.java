@@ -7,7 +7,7 @@ import com.haifeng.app.vo.algorithm.pdf.PdfRecordDetailVO;
 import com.haifeng.app.vo.algorithm.pdf.PdfRecordListVO;
 import com.haifeng.app.vo.algorithm.pdf.PdfSectionPageVO;
 import com.haifeng.common.annotation.RequireLogin;
-import com.haifeng.common.annotation.RequireVip;
+import com.haifeng.common.annotation.RequireVipOrTeacher;
 import com.haifeng.common.response.R;
 import com.haifeng.common.service.ai.AiQuotaService;
 import com.haifeng.common.util.SecurityUtil;
@@ -38,7 +38,7 @@ public class PdfPlanController {
      * 生成 PDF 报告（SSE 流式返回进度）
      */
     @PostMapping(value = "/generate/{planId}", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @RequireVip
+    @RequireVipOrTeacher
     public Flux<ServerSentEvent<String>> generateReport(@PathVariable Integer planId) {
         Long userId = SecurityUtil.getCurrentMemberId();
         return pdfReportService.generateReport(userId, planId);
@@ -90,7 +90,7 @@ public class PdfPlanController {
      * 重新生成 PDF 报告（SSE 流式返回进度）
      */
     @PostMapping(value = "/records/{recordId}/regenerate", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @RequireVip
+    @RequireVipOrTeacher
     public Flux<ServerSentEvent<String>> regenerateReport(@PathVariable Integer recordId) {
         Long userId = SecurityUtil.getCurrentMemberId();
         return pdfReportService.regenerateReport(userId, recordId);
@@ -107,10 +107,10 @@ public class PdfPlanController {
     }
 
     /**
-     * 查询当前用户今日 PDF 生成配额（上限 / 已用 / 剩余）
+     * 查询当前用户 PDF 生成配额（累计获赠 / 已用 / 剩余；付费成功或授予老师时发放，不按日重置）
      */
-    @GetMapping("/quota/today")
-    public R<AiQuotaService.QuotaStatus> getQuotaToday() {
+    @GetMapping("/quota")
+    public R<AiQuotaService.QuotaStatus> getQuota() {
         Long userId = SecurityUtil.getCurrentMemberId();
         return R.ok(quotaService.getQuotaStatus(userId));
     }

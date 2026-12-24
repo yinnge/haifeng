@@ -552,7 +552,8 @@ public class ScoreBasedCalculator {
         if (planRatio <= 0) return score;
         if (planRatio < 0.7) return score * 0.75 + 0.25 * 0.30;
         if (planRatio < 0.9) return score * 0.85 + 0.15 * 0.40;
-        if (planRatio > 1.3) return Math.min(score * 1.05 + 0.02, 0.99);
+        // 扩招（计划数显著增加）历史录取数据可比性下降，做保守降权，不抬高录取概率
+        if (planRatio > 1.3) return Math.max(score * 0.95 - 0.02, 0.01);
         return score;
     }
 

@@ -1,5 +1,6 @@
 package com.haifeng.app.vo.algorithm;
 
+import com.haifeng.common.enums.ScoreRankLookupStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -18,6 +19,16 @@ public class ScoreRankVO {
      * 查询用投档总分（文化分 + 政策性照顾加分）
      */
     private Integer totalScore;
+
+    /**
+     * 查询三态；非 FOUND 时 rank 为 null，概率不可用
+     */
+    private ScoreRankLookupStatus lookupStatus;
+
+    /**
+     * 非 FOUND 时的提示文案
+     */
+    private String message;
 
     /**
      * 位次

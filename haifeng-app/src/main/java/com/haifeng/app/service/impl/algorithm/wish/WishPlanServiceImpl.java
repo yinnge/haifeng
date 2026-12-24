@@ -157,37 +157,42 @@ public class WishPlanServiceImpl implements WishPlanService {
     @Override
     public WishPlanListVO addMajors(WishPlanAddMajorsDTO dto) {
         Long memberId = SecurityUtil.getCurrentMemberId();
-
-        // 1. 获取高考档案
         MemberGaokao gaokao = memberGaokaoMapper.selectByMemberId(memberId);
         if (gaokao == null) {
             throw new BusinessException(ResultCode.GAOKAO_ARCHIVE_NOT_FOUND);
         }
+        return addMajorsFor(memberId, gaokao, dto.getPlanId(), dto.getPlanName(),
+                dto.getGroupId(), dto.getMajorCodes(), dto.getMajorIds(), null);
+    }
 
-        // 2. 查询专业明细（优先按 majorCode 查询，不受数据库 ID 变化影响）
+    @Override
+    public WishPlanListVO addMajorsFor(Long memberId, MemberGaokao gaokao, Integer planId, String planName,
+                                       Integer groupId, List<String> majorCodes, List<Long> majorIds,
+                                       Long studentId) {
+        // 1. 查询专业明细（优先按 majorCode 查询，不受数据库 ID 变化影响）
         List<AdmissionMajorScore> majorScores;
-        if (dto.getMajorCodes() != null && !dto.getMajorCodes().isEmpty()) {
+        if (majorCodes != null && !majorCodes.isEmpty()) {
             majorScores = admissionMajorScoreMapper.selectByGroupIdAndMajorCodes(
-                    dto.getGroupId(), dto.getMajorCodes());
+                    groupId, majorCodes);
         } else {
-            majorScores = admissionMajorScoreMapper.selectBatchIds(dto.getMajorIds());
+            majorScores = admissionMajorScoreMapper.selectBatchIds(majorIds);
         }
         if (majorScores.isEmpty()) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "所选专业明细均不存在，请刷新页面后重试");
         }
-        if (dto.getMajorCodes() != null && majorScores.size() < dto.getMajorCodes().size()) {
-            int skipped = dto.getMajorCodes().size() - majorScores.size();
+        if (majorCodes != null && majorScores.size() < majorCodes.size()) {
+            int skipped = majorCodes.size() - majorScores.size();
             log.warn("会员 {} 添加专业时 {} 个专业不存在已跳过（可能数据已更新），请求 {} 个，找到 {} 个",
-                    SecurityUtil.getCurrentMemberId(), skipped, dto.getMajorCodes().size(), majorScores.size());
-        } else if (dto.getMajorCodes() == null && dto.getMajorIds() != null
-                && majorScores.size() < dto.getMajorIds().size()) {
-            int skipped = dto.getMajorIds().size() - majorScores.size();
+                    SecurityUtil.getCurrentMemberId(), skipped, majorCodes.size(), majorScores.size());
+        } else if (majorCodes == null && majorIds != null
+                && majorScores.size() < majorIds.size()) {
+            int skipped = majorIds.size() - majorScores.size();
             log.warn("会员 {} 添加专业时 {} 个 ID 不存在已跳过，请求 {} 个，找到 {} 个",
-                    SecurityUtil.getCurrentMemberId(), skipped, dto.getMajorIds().size(), majorScores.size());
+                    SecurityUtil.getCurrentMemberId(), skipped, majorIds.size(), majorScores.size());
         }
 
         // 3. 查询专业组
-        AdmissionGroup group = admissionGroupMapper.selectById(dto.getGroupId());
+        AdmissionGroup group = admissionGroupMapper.selectById(groupId);
         if (group == null || Boolean.TRUE.equals(group.getIsDeleted())) {
             throw new BusinessException(ResultCode.ADMISSION_GROUP_NOT_FOUND);
         }
@@ -200,7 +205,7 @@ public class WishPlanServiceImpl implements WishPlanService {
         // C7. 校验专业归属与选科要求（方案 A：精确到所选明细）
         // 3+3 的「不分文理」只放开科类，不代表选科无要求
         for (AdmissionMajorScore ms : majorScores) {
-            if (!ms.getGroupId().equals(dto.getGroupId())) {
+            if (!ms.getGroupId().equals(groupId)) {
                 throw new BusinessException(ResultCode.BAD_REQUEST,
                         "专业「" + ms.getMajorName() + "」不属于指定的专业组");
             }
@@ -258,13 +263,17 @@ public class WishPlanServiceImpl implements WishPlanService {
         return transactionTemplate.execute(status -> {
             // 6. 获取或创建 WishPlan（planId 为空 = 前端"新建志愿表"流程，总是创建全新表；数量限制检查在 createPlan 内部）
             WishPlan plan;
-            if (dto.getPlanId() != null) {
-                plan = wishPlanMapper.selectById(dto.getPlanId());
+            if (planId != null) {
+                plan = wishPlanMapper.selectById(planId);
                 if (plan == null || plan.getDeleted() || !memberId.equals(plan.getMemberId())) {
                     throw new BusinessException(ResultCode.WISH_PLAN_NOT_FOUND);
                 }
+                // 教师代填：指定学生时，planId 必须归属该学生，防止跨学生串表
+                if (studentId != null && !studentId.equals(plan.getStudentId())) {
+                    throw new BusinessException(ResultCode.WISH_PLAN_NOT_FOUND);
+                }
             } else {
-                plan = createPlan(memberId, gaokao, dto.getPlanName());
+                plan = createPlan(memberId, gaokao, planName, studentId);
             }
 
             // 7. 校验档位数量限制
@@ -304,7 +313,7 @@ public class WishPlanServiceImpl implements WishPlanService {
             WishGroupSnapshot groupSnap = wishGroupSnapshotMapper.selectOne(
                     new LambdaQueryWrapper<WishGroupSnapshot>()
                             .eq(WishGroupSnapshot::getPlanId, plan.getId())
-                            .eq(WishGroupSnapshot::getGroupId, dto.getGroupId())
+                            .eq(WishGroupSnapshot::getGroupId, groupId)
                             .last("LIMIT 1"));
 
             if (groupSnap == null) {
@@ -312,7 +321,7 @@ public class WishPlanServiceImpl implements WishPlanService {
 
                 groupSnap = WishGroupSnapshot.builder()
                         .planId(plan.getId())
-                        .groupId(dto.getGroupId())
+                        .groupId(groupId)
                         .groupSortOrder(0)
                         .universityId(group.getUniversityId())
                         .universityName(group.getUniversityName())
@@ -1072,10 +1081,16 @@ public class WishPlanServiceImpl implements WishPlanService {
      * 与前端"新建志愿表"交互冲突——已在志愿表中的专业会误报"以下专业已在志愿表中"。
      * 现改为总是新建，且所有会员类型（含 VIP）统一最多 1 张志愿表。
      */
-    private WishPlan createPlan(Long memberId, MemberGaokao gaokao, String planName) {
-        // C4. plan 数量限制检查：所有会员类型统一上限 1（与前端 PlansList.MAX_PLANS 对齐）
-        long count = wishPlanMapper.selectCount(
-                new LambdaQueryWrapper<WishPlan>().eq(WishPlan::getMemberId, memberId));
+    private WishPlan createPlan(Long memberId, MemberGaokao gaokao, String planName, Long studentId) {
+        // C4. plan 数量限制检查：普通会员按 memberId 计，学生按 studentId 计（每学生 1 张）
+        long count;
+        if (studentId != null) {
+            count = wishPlanMapper.selectCount(
+                    new LambdaQueryWrapper<WishPlan>().eq(WishPlan::getStudentId, studentId));
+        } else {
+            count = wishPlanMapper.selectCount(
+                    new LambdaQueryWrapper<WishPlan>().eq(WishPlan::getMemberId, memberId));
+        }
         int maxPlans = getMaxPlans();
         if (count >= maxPlans) {
             throw new BusinessException(ResultCode.BAD_REQUEST,
@@ -1088,6 +1103,7 @@ public class WishPlanServiceImpl implements WishPlanService {
 
         WishPlan plan = WishPlan.builder()
                 .memberId(memberId)
+                .studentId(studentId)
                 .planName(finalName)
                 .planYear(gaokao.getGaokaoYear())
                 .planProvince(gaokao.getGaokaoProvince())

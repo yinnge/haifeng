@@ -56,6 +56,13 @@ public interface ScoreRankMapper extends BaseMapper<ScoreRank> {
             ")</script>"})
     List<ScoreRank> selectDeletedByKeys(@Param("keys") List<Map<String, Object>> keys);
 
+    @Select("SELECT MIN(score) FROM t_score_rank " +
+            "WHERE province = #{province} AND year = #{year} " +
+            "AND subject_type = #{subjectType} AND is_deleted = FALSE")
+    Integer selectMinScore(@Param("province") String province,
+                           @Param("year") Short year,
+                           @Param("subjectType") String subjectType);
+
     @Select("SELECT CASE WHEN cumulative_count > 0 THEN " +
             "CAST(same_score_count AS DECIMAL) / cumulative_count " +
             "ELSE NULL END " +

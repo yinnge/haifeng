@@ -93,6 +93,18 @@ public class Member {
     @TableField("is_teacher")
     private Boolean teacher = false;
 
+    /**
+     * 剩余 PDF 报告导出次数（付费开通/续费或授予老师时按 api_number 发放，不按日重置）
+     */
+    @Builder.Default
+    private Integer pdfQuota = 0;
+
+    /**
+     * 累计获赠 PDF 报告导出次数
+     */
+    @Builder.Default
+    private Integer pdfQuotaTotal = 0;
+
     public boolean isVipActive() {
         if (!"vip".equals(memberType)) {
             return false;

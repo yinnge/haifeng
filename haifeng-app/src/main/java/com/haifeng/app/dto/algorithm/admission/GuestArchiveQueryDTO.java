@@ -59,4 +59,10 @@ public class GuestArchiveQueryDTO extends BasePageQueryDTO {
     /** 批次省控线分数（用于计算「线上分差」） */
     @Min(value = 0, message = "省控线不能小于0")
     private Integer batchLineScore;
+
+    /**
+     * 教师代填场景：当前所选学生 ID。
+     * 传入后优先用该学生档案（后端按 teacherId 校验归属），教师本人档案不参与计算。
+     */
+    private Long studentId;
 }

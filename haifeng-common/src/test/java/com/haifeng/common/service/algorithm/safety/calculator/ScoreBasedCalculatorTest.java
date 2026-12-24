@@ -448,4 +448,25 @@ class ScoreBasedCalculatorTest {
         assertThat(bonus.isInsufficient()).isFalse();
         assertThat(bonus.getScore()).isGreaterThan(without.getScore());
     }
+
+    @Test
+    @DisplayName("扩招（当年计划数显著高于历史均值）做保守降权，不抬高录取概率")
+    void enrollmentExpansionLowersScore() {
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
+        AdmissionGroup h1 = history(USER_YEAR - 1, 30000, null, null);
+        h1.setAdmissionCount(10);
+        AdmissionGroup h2 = history(USER_YEAR - 2, 32000, null, null);
+        h2.setAdmissionCount(10);
+        AdmissionGroup currentNormal = history(USER_YEAR, 30000, null, null);
+        currentNormal.setAdmissionCount(10);
+        AdmissionGroup currentExpanded = history(USER_YEAR, 30000, null, null);
+        currentExpanded.setAdmissionCount(30);
+
+        BaseScoreResult normal = calculator.calculate(gaokao(), List.of(currentNormal, h1, h2), null, null, BATCH);
+        BaseScoreResult expanded = calculator.calculate(gaokao(), List.of(currentExpanded, h1, h2), null, null, BATCH);
+
+        assertThat(normal.isInsufficient()).isFalse();
+        assertThat(expanded.isInsufficient()).isFalse();
+        assertThat(expanded.getScore()).isLessThan(normal.getScore());
+    }
 }

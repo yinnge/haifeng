@@ -17,8 +17,11 @@ public class AdmissionMajorPageVO {
     /** 等级简称：搏/冲/稳/保/垫/禁/缺（缺=历史数据不足，此时 safetyLevel 为 null） */
     private String levelShort;
 
-    /** 说明（约束原因或数据不足提示） */
+    /** 说明（约束原因、数据不足或首年招生提示） */
     private String safetyDescription;
+
+    /** 首年招生（无任何历史录取数据）；为 true 时 safetyLevel 为 null，概率不可用 */
+    private Boolean firstYear;
 
     private String majorCode;
     private String majorName;

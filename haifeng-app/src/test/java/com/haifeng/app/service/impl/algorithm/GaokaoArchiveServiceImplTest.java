@@ -8,6 +8,7 @@ import com.haifeng.common.entity.algorithm.GaokaoBatch;
 import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.entity.algorithm.ScoreLine;
 import com.haifeng.common.entity.algorithm.ScoreRank;
+import com.haifeng.common.enums.ScoreRankLookupStatus;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.GaokaoBatchMapper;
 import com.haifeng.common.mapper.algorithm.MemberGaokaoMapper;
@@ -169,12 +170,30 @@ class GaokaoArchiveServiceImplTest {
         var result = service.getRank("广东", 2026, "物理类", 600, 10);
 
         assertThat(result.getTotalScore()).isEqualTo(610);
+        assertThat(result.getLookupStatus()).isEqualTo(ScoreRankLookupStatus.FOUND);
         assertThat(result.getRank()).isEqualTo(1200);
         ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ScoreRank>> captor =
                 ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
         verify(scoreRankMapper).selectOne(captor.capture());
         assertThat(captor.getValue().getSqlSegment()).contains("score");
         assertThat(captor.getValue().getParamNameValuePairs().values()).contains((short) 610);
+    }
+
+    @Test
+    void rankLookupNotFoundReturnsTriState() {
+        var result = service.getRank("广东", 2026, "物理类", 599, null);
+        assertThat(result.getLookupStatus()).isEqualTo(ScoreRankLookupStatus.NOT_FOUND);
+        assertThat(result.getMessage()).isEqualTo("位次未知，概率不可用");
+        assertThat(result.getRank()).isNull();
+    }
+
+    @Test
+    void rankLookupOutOfRangeReturnsTriState() {
+        when(scoreRankMapper.selectMinScore("广东", (short) 2026, "物理类")).thenReturn(100);
+        var result = service.getRank("广东", 2026, "物理类", 80, null);
+        assertThat(result.getLookupStatus()).isEqualTo(ScoreRankLookupStatus.OUT_OF_RANGE);
+        assertThat(result.getMessage()).isEqualTo("分数低于分段表最低段");
+        assertThat(result.getRank()).isNull();
     }
 
     @Test

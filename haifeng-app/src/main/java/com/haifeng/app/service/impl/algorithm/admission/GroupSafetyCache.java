@@ -209,27 +209,30 @@ public class GroupSafetyCache {
                 + nz(result.getLevelShort()) + SEP
                 + (result.isDataSufficient() ? '1' : '0') + SEP
                 + (cached.exact() ? '1' : '0') + SEP
-                + nz(result.getSafetyDescription());
+                + nz(result.getSafetyDescription()) + SEP
+                + (result.isFirstYear() ? '1' : '0');
     }
 
     /**
-     * 解析缓存值。兼容旧格式（4 段，没有 exact 标记）：旧版本只写精确值，故视为 exact=true。
+     * 解析缓存值。兼容旧格式（4 段无 exact、5 段无 firstYear）：旧版本视为 exact=true、firstYear=false。
      */
     private CachedSafety decode(String value) {
         String[] parts = value.split(String.valueOf(SEP), -1);
-        boolean legacy = parts.length == 4;
-        if (parts.length != 5 && !legacy) {
+        boolean legacy = parts.length == 4 || parts.length == 5;
+        if (parts.length != 6 && !legacy) {
             return null;
         }
         try {
             BigDecimal level = parts[0].isEmpty() ? null : new BigDecimal(parts[0]);
             boolean exact = legacy || "1".equals(parts[3]);
-            String description = legacy ? parts[3] : parts[4];
+            String description = parts.length == 4 ? parts[3] : parts[4];
+            boolean firstYear = !legacy && "1".equals(parts[5]);
             SafetyCalcResult result = SafetyCalcResult.builder()
                     .safetyLevel(level)
                     .levelShort(parts[1])
                     .dataSufficient("1".equals(parts[2]))
                     .safetyDescription(description)
+                    .firstYear(firstYear)
                     .build();
             return new CachedSafety(result, exact);
         } catch (NumberFormatException e) {

@@ -3,104 +3,94 @@ package com.haifeng.common.service.ai;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.haifeng.common.constant.RedisKeyConstant;
 import com.haifeng.common.entity.system.SystemSettings;
+import com.haifeng.common.entity.user.Member;
 import com.haifeng.common.exception.QuotaExceededException;
 import com.haifeng.common.mapper.system.SystemSettingsMapper;
+import com.haifeng.common.mapper.user.MemberMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.Date;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * PDF 生成配额：
- * - INCR pdf:report:quota:{userId}:{yyyyMMdd}（首次写入时设 TTL 到当日 23:59:59）
- * - 上限来源：system_settings.api_number（缓存 Redis 5 分钟，默认 3）
- * - 含义：每天可生成 PDF 报告的次数（1 次 PDF = 1 额度，内部 N+1 次 AI 调用不另计）
- * - 超额抛 QuotaExceededException（HTTP 429）
- * - incrAndCheck 与 decr 均通过 Lua 脚本保证原子性，避免 TTL 竞态与负数回退
+ * PDF 生成配额（累计次数制，不再按日重置）：
+ * - 发放：付费开通 VIP / 续费成功、管理员授予老师身份时，按 system_settings.api_number 发放对应次数并累加
+ * - 消费：每次生成/重新生成成功发起时扣 1 次（t_member.pdf_quota 原子扣减），扣不到抛 QuotaExceededException（HTTP 429）
+ * - 回退：生成失败时返还 1 次，不超过累计获赠次数
+ * - 上限来源：system_settings.api_number（Redis 缓存 5 分钟，默认 3），后台调整后对新发放生效
+ * - 1 次 PDF = 1 额度，内部 N+1 次 AI 调用不另计
+ * - 以 DB 为准（付费权益不依赖 Redis 持久化，重启/清缓存不丢失）
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AiQuotaService {
 
-    private static final String QUOTA_KEY_PREFIX = "pdf:report:quota:";
     private static final long API_NUMBER_CACHE_TTL_MIN = 5L;
     private static final int DEFAULT_API_NUMBER = 3;
-    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
-
-    /**
-     * Lua 脚本：原子化 INCR + EXPIREAT + 上限校验
-     * KEYS[1] = quota key
-     * ARGV[1] = end-of-day epoch seconds (for EXPIREAT)
-     * ARGV[2] = limit
-     * 返回 1 表示允许，0 表示超额
-     *
-     * 注意：ARGV 必须传数值类型（Long/Integer），不能传 String。
-     * 模板的 value 序列化器是 Jackson2JsonRedisSerializer，String 会被序列化成
-     * 带双引号的 JSON 字符串（如 "3"），Lua tonumber('"3"') 返回 nil，
-     * 导致 "attempt to compare nil with number"。
-     */
-    private static final String INCR_LUA =
-            "local c = redis.call('INCR', KEYS[1]) " +
-            "if c == 1 then redis.call('EXPIREAT', KEYS[1], ARGV[1]) end " +
-            "if c > tonumber(ARGV[2]) then return 0 end " +
-            "return 1";
-
-    /**
-     * Lua 脚本：原子化 DECR（仅在值 > 0 时执行，避免负数）
-     * KEYS[1] = quota key
-     * 返回扣减后的值
-     */
-    private static final String DECR_LUA =
-            "local c = tonumber(redis.call('GET', KEYS[1]) or '0') " +
-            "if c > 0 then return redis.call('DECR', KEYS[1]) end " +
-            "return 0";
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final SystemSettingsMapper settingsMapper;
+    private final MemberMapper memberMapper;
 
-    private final DefaultRedisScript<Long> incrScript = new DefaultRedisScript<>(INCR_LUA, Long.class);
-    private final DefaultRedisScript<Long> decrScript = new DefaultRedisScript<>(DECR_LUA, Long.class);
+    /**
+     * 发放 PDF 导出次数（在付费成功 / 授予老师身份的事务内调用）
+     *
+     * @return 本次实际发放次数（用户不存在时返回 0）
+     */
+    public int grant(Long memberId) {
+        int amount = Math.max(1, getApiNumberLimit());
+        int affected = memberMapper.grantPdfQuota(memberId, amount, OffsetDateTime.now());
+        if (affected == 0) {
+            log.warn("Grant PDF quota skipped: member not found, memberId={}", memberId);
+            return 0;
+        }
+        log.info("PDF quota granted: memberId={}, amount={}", memberId, amount);
+        return amount;
+    }
 
-    public void incrAndCheck(Long userId) {
-        int limit = getApiNumberLimit();
-        String key = quotaKey(userId);
-        Long allowed = redisTemplate.execute(
-                incrScript,
-                List.of(key),
-                endOfTodayEpochSeconds(),
-                limit);
-
-        if (allowed == null || allowed == 0L) {
-            log.warn("PDF report quota exceeded for userId={}, limit={}", userId, limit);
+    /**
+     * 消费 1 次 PDF 导出次数；剩余不足时抛 QuotaExceededException。
+     */
+    public void consume(Long memberId) {
+        int affected = memberMapper.consumePdfQuota(memberId, OffsetDateTime.now());
+        if (affected == 0) {
+            log.warn("PDF report quota exceeded: memberId={}", memberId);
             throw new QuotaExceededException();
         }
     }
 
     /**
-     * 配额回退：在 doGenerate 失败分支调用，避免用户损失当日额度。
-     * 仅在当前计数 > 0 时执行 DECR，避免产生负数。
+     * 配额回退：生成失败分支调用，避免用户损失次数。
+     * 仅当剩余 < 累计获赠时返还，防止超额回退。
      */
-    public void decr(Long userId) {
+    public void refund(Long memberId) {
         try {
-            String key = quotaKey(userId);
-            Long after = redisTemplate.execute(decrScript, List.of(key));
-            log.info("PDF report quota decremented for userId={}, after={}", userId, after);
+            int affected = memberMapper.refundPdfQuota(memberId, OffsetDateTime.now());
+            log.info("PDF quota refunded: memberId={}, affected={}", memberId, affected);
         } catch (Exception e) {
-            log.warn("Failed to decrement PDF quota for userId={}: {}", userId, e.getMessage());
+            log.warn("Failed to refund PDF quota for memberId={}: {}", memberId, e.getMessage());
         }
     }
 
+    /**
+     * 撤销订单时回收该订单发放的次数（最多回收当前仍剩余的部分，不产生负数）。
+     */
+    public void reclaim(Long memberId, int amount) {
+        if (amount <= 0) {
+            return;
+        }
+        int affected = memberMapper.reclaimPdfQuota(memberId, amount, OffsetDateTime.now());
+        log.info("PDF quota reclaimed: memberId={}, amount={}, affected={}", memberId, amount, affected);
+    }
+
+    /**
+     * 单次发放上限（来自 system_settings.api_number，Redis 缓存 5 分钟，默认 3）
+     */
     public int getApiNumberLimit() {
         Object cached = redisTemplate.opsForValue().get(RedisKeyConstant.API_NUMBER_CACHE_KEY);
         if (cached instanceof Number) {
@@ -117,51 +107,24 @@ public class AiQuotaService {
     }
 
     /**
-     * 查询当前用户今日 PDF 生成配额状态
+     * 查询当前用户 PDF 生成配额状态
      */
-    public QuotaStatus getQuotaStatus(Long userId) {
-        int limit = getApiNumberLimit();
-        int used = getUsedToday(userId);
-        int remaining = Math.max(0, limit - used);
-        return new QuotaStatus(limit, used, remaining);
-    }
-
-    /**
-     * 读取今日已使用次数（Redis 当日计数器，无记录视为 0）
-     */
-    public int getUsedToday(Long userId) {
-        try {
-            Object v = redisTemplate.opsForValue().get(quotaKey(userId));
-            if (v instanceof Number) {
-                return ((Number) v).intValue();
-            }
-            if (v instanceof String s) {
-                try {
-                    return Integer.parseInt(s.trim());
-                } catch (NumberFormatException ignored) {
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Failed to read PDF quota used for userId={}: {}", userId, e.getMessage());
+    public QuotaStatus getQuotaStatus(Long memberId) {
+        Member member = memberMapper.selectById(memberId);
+        if (member == null) {
+            return new QuotaStatus(0, 0, 0);
         }
-        return 0;
-    }
-
-    private String quotaKey(Long userId) {
-        return QUOTA_KEY_PREFIX + userId + ":" + LocalDate.now().format(DATE_FMT);
-    }
-
-    private long endOfTodayEpochSeconds() {
-        LocalDateTime endOfDay = LocalDateTime.of(LocalDate.now(), LocalTime.of(23, 59, 59));
-        return endOfDay.atZone(ZoneId.systemDefault()).toEpochSecond();
+        int total = member.getPdfQuotaTotal() != null ? member.getPdfQuotaTotal() : 0;
+        int remaining = member.getPdfQuota() != null ? member.getPdfQuota() : 0;
+        return new QuotaStatus(total, Math.max(0, total - remaining), remaining);
     }
 
     /**
-     * 今日配额状态
-     * @param limit 上限（来自 system_settings.api_number，默认 3）
-     * @param used 今日已生成次数（Redis 当日计数器）
-     * @param remaining 剩余次数
+     * PDF 配额状态
+     * @param totalGranted 累计获赠次数（来自历次付费 / 老师授予时的 api_number）
+     * @param used 累计已使用次数
+     * @param remaining 当前剩余可用次数
      */
-    public record QuotaStatus(int limit, int used, int remaining) {
+    public record QuotaStatus(int totalGranted, int used, int remaining) {
     }
 }

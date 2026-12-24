@@ -15,6 +15,7 @@ import com.haifeng.app.vo.algorithm.wish.WishPlanGroupVO;
 import com.haifeng.app.vo.algorithm.wish.WishPlanLimitVO;
 import com.haifeng.app.vo.algorithm.wish.WishPlanListVO;
 import com.haifeng.app.vo.algorithm.wish.WishPlanMajorVO;
+import com.haifeng.common.entity.algorithm.MemberGaokao;
 import com.haifeng.common.entity.algorithm.wish.WishGroupSnapshot;
 
 import java.util.List;
@@ -43,6 +44,26 @@ public interface WishPlanService {
     List<SafetyLevelDictVO> getLevelDict();
 
     WishPlanListVO addMajors(WishPlanAddMajorsDTO dto);
+
+    /**
+     * 以指定「方案归属会员 + 高考档案」添加专业（教师代填复用）。
+     * <p>普通会员链路 {@link #addMajors(WishPlanAddMajorsDTO)} 内部委托本方法；
+     * 教师代填时以学生档案 {@code gaokao} 计算安全系数，{@code memberId} 为教师本人（作为 plan 所有者），
+     * {@code studentId} 为被代填学生（非空时标记学生方案，数量限制按「每学生 1 张」计）。
+     *
+     * @param memberId   志愿方案所有者会员 ID（plan.member_id）
+     * @param gaokao     计算安全系数所用档案（本人或学生档案）
+     * @param planId     已有方案 ID，为空则新建
+     * @param planName   新建方案名称，为空则自动命名
+     * @param groupId    专业组 ID
+     * @param majorCodes 专业代码列表（优先于 majorIds）
+     * @param majorIds   专业数据库 ID 列表（旧接口兼容）
+     * @param studentId  学生 ID（教师代填），普通会员传 null
+     * @return 志愿方案列表 VO
+     */
+    WishPlanListVO addMajorsFor(Long memberId, MemberGaokao gaokao, Integer planId, String planName,
+                                Integer groupId, List<String> majorCodes, List<Long> majorIds,
+                                Long studentId);
 
     List<WishPlanListVO> myPlans();
 

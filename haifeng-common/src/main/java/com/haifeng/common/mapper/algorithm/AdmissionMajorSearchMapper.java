@@ -26,7 +26,12 @@ public interface AdmissionMajorSearchMapper {
     // 每条明细只占一行，且必须由当前明细同时满足目录与限制条件。
     String APP_MAJOR_FROM = APP_GROUP_FROM + " JOIN t_admission_major_score m ON m.group_id = g.id ";
     // 专业优先：每条明细必须由当前行 m 自身满足选科要求，不用组级 EXISTS 放宽。
-    String APP_MAJOR_WHERE = APP_GROUP_BASE_WHERE + APP_DETAIL_MATCH + APP_MAJOR_SUBJECT_MATCH;
+    String APP_MAJOR_WHERE = APP_GROUP_BASE_WHERE + APP_DETAIL_MATCH + APP_MAJOR_SUBJECT_MATCH
+            + """
+            <if test='criteria.majorName != null and criteria.majorName != ""'>
+              AND m.major_name LIKE '%' || #{criteria.majorName} || '%'
+            </if>
+            """;
 
     // 只投影来源年份的实际录取人数和计划招生人数，不传输 history；排序使用计划人数。
     String APP_MAJOR_SELECT = """
@@ -45,11 +50,10 @@ public interface AdmissionMajorSearchMapper {
     String APP_MAJOR_ORDER = """
             ORDER BY
               <choose>
-                <when test='criteria.sort == null'>major_enrollment_count DESC NULLS LAST,</when>
-                <when test='criteria.sort.enrollmentCountAscending'>major_enrollment_count ASC NULLS LAST,</when>
-                <when test='criteria.sort.enrollmentCountDescending'>major_enrollment_count DESC NULLS LAST,</when>
-                <when test='criteria.sort.name() == "RECOMMENDATION_RATE_ASC"'>u.recommendation_rate ASC NULLS LAST,</when>
-                <when test='criteria.sort.name() == "RECOMMENDATION_RATE_DESC"'>u.recommendation_rate DESC NULLS LAST,</when>
+                <when test='criteria.sort != null and criteria.sort.enrollmentCountAscending'>major_enrollment_count ASC NULLS LAST,</when>
+                <when test='criteria.sort != null and criteria.sort.enrollmentCountDescending'>major_enrollment_count DESC NULLS LAST,</when>
+                <when test='criteria.sort != null and criteria.sort.name() == "RECOMMENDATION_RATE_ASC"'>u.recommendation_rate ASC NULLS LAST,</when>
+                <when test='criteria.sort != null and criteria.sort.name() == "RECOMMENDATION_RATE_DESC"'>u.recommendation_rate DESC NULLS LAST,</when>
               </choose>
               g.year DESC, g.id ASC, m.id ASC
             """;

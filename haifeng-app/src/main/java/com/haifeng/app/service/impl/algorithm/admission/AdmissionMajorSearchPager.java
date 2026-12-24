@@ -49,8 +49,8 @@ class AdmissionMajorSearchPager {
     IPage<AdmissionMajorSearchPageVO> page(AdmissionGroupCriteria criteria, MemberGaokao gaokao,
                                            AdmissionSafetyRange range, int page, int size) {
         long offset = (page - 1L) * size;
-        AdmissionGroupSort sort = criteria.getSort();
-        boolean sortBySafety = sort == null || sort.isSafety();
+        AdmissionGroupSort sort = criteria.getSort() == null ? AdmissionGroupSort.SAFETY_ASC : criteria.getSort();
+        boolean sortBySafety = sort.isSafety();
         boolean evaluateAll = sortBySafety || range.specified();
         List<AdmissionMajorSearchCandidate> candidates = evaluateAll
                 ? searchMapper.selectCandidatesByCondition(criteria)

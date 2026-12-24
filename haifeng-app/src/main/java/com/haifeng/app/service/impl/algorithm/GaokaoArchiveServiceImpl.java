@@ -10,6 +10,7 @@ import com.haifeng.common.entity.algorithm.ScoreLine;
 import com.haifeng.common.entity.algorithm.ScoreRank;
 import com.haifeng.common.enums.GaokaoProfileEnums;
 import com.haifeng.common.enums.ReformModelEnum;
+import com.haifeng.common.enums.ScoreRankLookupStatus;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.GaokaoBatchMapper;
 import com.haifeng.common.mapper.algorithm.MemberGaokaoMapper;
@@ -103,7 +104,17 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
         );
 
         if (rank == null) {
-            // 2. 当年无数据，回溯最近5年（仅查未删除记录），取最近一年
+            // 2. 显式区分「低于分段表最低段」与「该分数无对应行」，不能返回 0 或 null 静默兜底
+            Integer minScore = scoreRankMapper.selectMinScore(province, year.shortValue(), subjectType);
+            if (minScore != null && totalScore < minScore) {
+                return ScoreRankVO.builder()
+                        .totalScore(totalScore)
+                        .lookupStatus(ScoreRankLookupStatus.OUT_OF_RANGE)
+                        .message(ScoreRankLookupStatus.OUT_OF_RANGE.getMessage())
+                        .build();
+            }
+
+            // 3. 当年无该分数行，回溯最近5年（仅查未删除记录），取最近一年
             List<ScoreRank> fallback = scoreRankMapper.selectList(
                     new LambdaQueryWrapper<ScoreRank>()
                             .eq(ScoreRank::getProvince, province)
@@ -116,12 +127,17 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
                             .last("LIMIT 1")
             );
             if (fallback.isEmpty()) {
-                return null;
+                return ScoreRankVO.builder()
+                        .totalScore(totalScore)
+                        .lookupStatus(ScoreRankLookupStatus.NOT_FOUND)
+                        .message(ScoreRankLookupStatus.NOT_FOUND.getMessage())
+                        .build();
             }
 
             rank = fallback.get(0);
             return ScoreRankVO.builder()
                     .totalScore(totalScore)
+                    .lookupStatus(ScoreRankLookupStatus.FOUND)
                     .rank(rank.getRank())
                     .sameScoreCount(rank.getSameScoreCount())
                     .dataYear(rank.getYear().intValue())
@@ -130,6 +146,7 @@ public class GaokaoArchiveServiceImpl implements GaokaoArchiveService {
 
         return ScoreRankVO.builder()
                 .totalScore(totalScore)
+                .lookupStatus(ScoreRankLookupStatus.FOUND)
                 .rank(rank.getRank())
                 .sameScoreCount(rank.getSameScoreCount())
                 .dataYear(year)

@@ -173,15 +173,12 @@ public class PdfReportServiceImpl implements PdfReportService {
             return;
         }
 
-        // 2. 配额处理：失败不扣配额，成功扣配额
-        boolean isFailed = report.getStatus() == PdfReportStatus.FAILED;
-        if (!isFailed) {
-            try {
-                quotaService.incrAndCheck(userId);
-            } catch (QuotaExceededException e) {
-                sink.tryEmitNext(errorEvent("今日PDF生成次数已用完", 429));
-                return;
-            }
+        // 2. 配额消费：无论原记录是否失败，重生成统一扣 1 次，由 doGenerate 失败分支统一返还
+        try {
+            quotaService.consume(userId);
+        } catch (QuotaExceededException e) {
+            sink.tryEmitNext(errorEvent("PDF导出次数已用完，请开通/续费会员或联系管理员", 429));
+            return;
         }
 
         // 3. 重置记录
@@ -192,8 +189,7 @@ public class PdfReportServiceImpl implements PdfReportService {
         report.setPlanSnapshot(null);
         pdfReportMapper.updateById(report);
 
-        log.info("PDF report regeneration started, userId={}, recordId={}, isFailed={}",
-                userId, recordId, isFailed);
+        log.info("PDF report regeneration started, userId={}, recordId={}", userId, recordId);
         sink.tryEmitNext(sseEvent("{\"stage\":\"quota_checked\",\"recordId\":" + recordId + "}"));
 
         // 4. 复用生成核心逻辑
@@ -203,17 +199,14 @@ public class PdfReportServiceImpl implements PdfReportService {
     private void doGenerate(Long userId, Integer planId,
                             Sinks.Many<ServerSentEvent<String>> sink,
                             PdfReport existingReport) {
-        // 1. 配额校验（仅新建记录时）
-        boolean quotaConsumed = existingReport != null
-                && existingReport.getStatus() != PdfReportStatus.FAILED;
+        // 1. 配额消费（仅新建记录；重生成已在 doRegenerate 扣减）
         if (existingReport == null) {
             try {
-                quotaService.incrAndCheck(userId);
+                quotaService.consume(userId);
             } catch (QuotaExceededException e) {
-                sink.tryEmitNext(errorEvent("今日PDF生成次数已用完", 429));
+                sink.tryEmitNext(errorEvent("PDF导出次数已用完，请开通/续费会员或联系管理员", 429));
                 return;
             }
-            quotaConsumed = true;
         }
 
         // 2. 创建或复用记录
@@ -238,7 +231,7 @@ public class PdfReportServiceImpl implements PdfReportService {
         WishPlan wishPlan = wishPlanMapper.selectById(planId);
         if (wishPlan == null || Boolean.TRUE.equals(wishPlan.getDeleted())) {
             updateReportFailed(recordId, "志愿方案不存在");
-            if (quotaConsumed) quotaService.decr(userId);
+            quotaService.refund(userId);
             sink.tryEmitNext(errorEvent("志愿方案不存在", 404));
             return;
         }
@@ -261,7 +254,7 @@ public class PdfReportServiceImpl implements PdfReportService {
         List<ExportGroupContextVO> groups = wishPlanService.getExportGroupContexts(planId);
         if (groups == null || groups.isEmpty()) {
             updateReportFailed(recordId, "没有可导出的专业组");
-            if (quotaConsumed) quotaService.decr(userId);
+            quotaService.refund(userId);
             sink.tryEmitNext(errorEvent("没有可导出的专业组，请先在志愿方案中勾选导出专业", 400));
             return;
         }
@@ -278,7 +271,7 @@ public class PdfReportServiceImpl implements PdfReportService {
         } catch (Exception e) {
             log.error("Failed to serialize map_results, recordId={}", recordId, e);
             updateReportFailed(recordId, "Map结果序列化失败: " + e.getMessage());
-            if (quotaConsumed) quotaService.decr(userId);
+            quotaService.refund(userId);
             // SSE 错误消息与 fail_reason 保持一致，前端直接展示具体原因
             sink.tryEmitNext(errorEvent("Map结果序列化失败: " + e.getMessage(), recordId, 500));
             return;
@@ -339,7 +332,7 @@ public class PdfReportServiceImpl implements PdfReportService {
             if (isReduceResultEmpty(reduceResult)) {
                 log.warn("Reduce result is empty, recordId={}", recordId);
                 updateReportFailed(recordId, "Reduce阶段返回空内容");
-                if (quotaConsumed) quotaService.decr(userId);
+                quotaService.refund(userId);
                 sink.tryEmitNext(errorEvent("Reduce阶段返回空内容，请稍后重试", recordId, 500));
                 return;
             }
@@ -349,7 +342,7 @@ public class PdfReportServiceImpl implements PdfReportService {
         } catch (Exception e) {
             log.error("Reduce phase failed, recordId={}", recordId, e);
             updateReportFailed(recordId, "Reduce阶段失败: " + e.getMessage());
-            if (quotaConsumed) quotaService.decr(userId);
+            quotaService.refund(userId);
             // SSE 错误消息与 fail_reason 保持一致，携带真实原因（如 AI 超时/供应商错误），前端直接展示
             sink.tryEmitNext(errorEvent("Reduce阶段失败: " + e.getMessage(), recordId, 500));
             return;
@@ -363,7 +356,7 @@ public class PdfReportServiceImpl implements PdfReportService {
         } catch (Exception e) {
             log.error("Failed to save final result, recordId={}", recordId, e);
             updateReportFailed(recordId, "保存最终结果失败: " + e.getMessage());
-            if (quotaConsumed) quotaService.decr(userId);
+            quotaService.refund(userId);
             // SSE 错误消息与 fail_reason 保持一致，前端直接展示具体原因
             sink.tryEmitNext(errorEvent("保存最终结果失败: " + e.getMessage(), recordId, 500));
             return;

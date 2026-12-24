@@ -60,6 +60,12 @@ public class MemberOrder {
 
     private String paymentMethod;
 
+    /**
+     * 支付成功后发放的 PDF 导出次数（撤销订单时按此回收）
+     */
+    @Builder.Default
+    private Integer grantedPdfQuota = 0;
+
     @TableLogic
     @TableField("is_deleted")
     private Boolean deleted;

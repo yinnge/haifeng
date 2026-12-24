@@ -174,17 +174,11 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
               OR (m.extra_major_names &amp;&amp; ARRAY(SELECT any_name::text FROM selected_catalog_major)))
             """;
 
-    // 所选目录、限制标签和学费范围必须由同一条有效明细命中。
+    // 所选目录和学费范围必须由同一条有效明细命中。
     String APP_DETAIL_MATCH = """
               AND m.is_deleted = FALSE
             <if test='criteria.catalogMajorFilter'>
             """ + APP_CATALOG_MAJOR_MATCH + """
-            </if>
-            <if test='criteria.includeConstraintNames != null and !criteria.includeConstraintNames.isEmpty()'>
-              AND m.constraints &amp;&amp; #{criteria.includeConstraintNames,typeHandler=com.haifeng.common.config.StringListTypeHandler}
-            </if>
-            <if test='criteria.excludeConstraintNames != null and !criteria.excludeConstraintNames.isEmpty()'>
-              AND NOT COALESCE(m.constraints &amp;&amp; #{criteria.excludeConstraintNames,typeHandler=com.haifeng.common.config.StringListTypeHandler}, FALSE)
             </if>
             <if test='criteria.tuitionFilter'>
               AND m.tuition IS NOT NULL
@@ -209,7 +203,6 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
                   THEN (NULLIF(BTRIM(sm.requirement_type), '') IS NULL OR sm.requirement_type IN ('不限', '必选1'))
                        AND #{criteria.userSubjects}::text[] @&gt; sm.subjects
                   WHEN sm.requirement_type = '不限' THEN TRUE
-                <if test='!criteria.unrestrictedSubjectsOnly'>
                   WHEN array_ndims(sm.subjects) = 1
                     AND cardinality(sm.subjects) = CASE sm.requirement_type
                       WHEN '必选1' THEN 1
@@ -220,7 +213,6 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
                     AND cardinality(sm.subjects) = (SELECT COUNT(DISTINCT s.subject) FROM unnest(sm.subjects) AS s(subject))
                   THEN CASE WHEN sm.requirement_type IN ('2选1', '3选1') THEN sm.subjects &amp;&amp; #{criteria.userSubjects}::text[]
                             ELSE #{criteria.userSubjects}::text[] @&gt; sm.subjects END
-                </if>
                   ELSE FALSE
                 END
             <if test='criteria.requiredSubjects != null and !criteria.requiredSubjects.isEmpty()'>
@@ -237,7 +229,6 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
                   THEN (NULLIF(BTRIM(m.requirement_type), '') IS NULL OR m.requirement_type IN ('不限', '必选1'))
                        AND #{criteria.userSubjects}::text[] @&gt; m.subjects
                   WHEN m.requirement_type = '不限' THEN TRUE
-                <if test='!criteria.unrestrictedSubjectsOnly'>
                   WHEN array_ndims(m.subjects) = 1
                     AND cardinality(m.subjects) = CASE m.requirement_type
                       WHEN '必选1' THEN 1
@@ -248,7 +239,6 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
                     AND cardinality(m.subjects) = (SELECT COUNT(DISTINCT s.subject) FROM unnest(m.subjects) AS s(subject))
                   THEN CASE WHEN m.requirement_type IN ('2选1', '3选1') THEN m.subjects &amp;&amp; #{criteria.userSubjects}::text[]
                             ELSE #{criteria.userSubjects}::text[] @&gt; m.subjects END
-                </if>
                   ELSE FALSE
                 END
             <if test='criteria.requiredSubjects != null and !criteria.requiredSubjects.isEmpty()'>
@@ -289,14 +279,8 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             <if test='!criteria.locationFilter and criteria.cityName != null and criteria.cityName != ""'>
               AND g.city_name LIKE '%' || #{criteria.cityName} || '%'
             </if>
-            <if test='criteria.groupName != null and criteria.groupName != ""'>
-              AND g.group_name LIKE '%' || #{criteria.groupName} || '%'
-            </if>
             <if test='criteria.planTypes != null and !criteria.planTypes.isEmpty()'>
               AND g.plan_type = ANY(#{criteria.planTypes,typeHandler=com.haifeng.common.config.StringListTypeHandler})
-            </if>
-            <if test='criteria.enrollmentCode != null and criteria.enrollmentCode != ""'>
-              AND g.enrollment_code LIKE '%' || #{criteria.enrollmentCode} || '%'
             </if>
             <if test='criteria.locationFilter'>
               AND <foreach collection='criteria.locations' item='location' open='(' separator=' OR ' close=')'>
@@ -327,6 +311,12 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
             """;
 
     String APP_GROUP_WHERE = APP_GROUP_BASE_WHERE + APP_GROUP_SUBJECT_MATCH + """
+            <if test='criteria.majorName != null and criteria.majorName != ""'>
+              AND EXISTS (
+                SELECT 1 FROM t_admission_major_score mn
+                WHERE mn.group_id = g.id AND mn.major_name LIKE '%' || #{criteria.majorName} || '%'
+              )
+            </if>
             <if test='criteria.admissionDetailFilter'>
               AND EXISTS (
                 SELECT 1 FROM t_admission_major_score m
@@ -340,11 +330,10 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     String APP_GROUP_ORDER = """
             ORDER BY
               <choose>
-                <when test='criteria.sort == null'>g.enrollment_count DESC NULLS LAST,</when>
-                <when test='criteria.sort.enrollmentCountAscending'>g.enrollment_count ASC NULLS LAST,</when>
-                <when test='criteria.sort.enrollmentCountDescending'>g.enrollment_count DESC NULLS LAST,</when>
-                <when test='criteria.sort.name() == "RECOMMENDATION_RATE_ASC"'>u.recommendation_rate ASC NULLS LAST,</when>
-                <when test='criteria.sort.name() == "RECOMMENDATION_RATE_DESC"'>u.recommendation_rate DESC NULLS LAST,</when>
+                <when test='criteria.sort != null and criteria.sort.enrollmentCountAscending'>g.enrollment_count ASC NULLS LAST,</when>
+                <when test='criteria.sort != null and criteria.sort.enrollmentCountDescending'>g.enrollment_count DESC NULLS LAST,</when>
+                <when test='criteria.sort != null and criteria.sort.name() == "RECOMMENDATION_RATE_ASC"'>u.recommendation_rate ASC NULLS LAST,</when>
+                <when test='criteria.sort != null and criteria.sort.name() == "RECOMMENDATION_RATE_DESC"'>u.recommendation_rate DESC NULLS LAST,</when>
               </choose>
               g.year DESC, g.min_rank ASC NULLS LAST, g.id ASC
             """;

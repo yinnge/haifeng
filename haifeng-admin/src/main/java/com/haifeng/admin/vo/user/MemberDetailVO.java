@@ -48,6 +48,16 @@ public class MemberDetailVO {
      */
     private Boolean teacher;
 
+    /**
+     * 剩余 PDF 导出次数
+     */
+    private Integer pdfQuota;
+
+    /**
+     * 累计获赠 PDF 导出次数
+     */
+    private Integer pdfQuotaTotal;
+
     private OffsetDateTime lastLoginAt;
 
     private String lastLoginIp;

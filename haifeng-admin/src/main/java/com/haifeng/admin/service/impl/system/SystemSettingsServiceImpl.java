@@ -140,7 +140,7 @@ public class SystemSettingsServiceImpl implements SystemSettingsService {
             log.info("已清除志愿方案默认数量限制缓存: {}", RedisKeyConstant.WISH_PLAN_DEFAULT_LIMITS_KEY);
         }
 
-        // 清除 AI/PDF 每日配额上限缓存（api_number）
+        // 清除单次发放的 PDF 配额次数缓存（api_number）
         Boolean apiDeleted = redisTemplate.delete(RedisKeyConstant.API_NUMBER_CACHE_KEY);
         if (Boolean.TRUE.equals(apiDeleted)) {
             log.info("已清除 AI 配额上限缓存: {}", RedisKeyConstant.API_NUMBER_CACHE_KEY);

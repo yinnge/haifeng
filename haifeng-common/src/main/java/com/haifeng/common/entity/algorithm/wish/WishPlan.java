@@ -23,6 +23,11 @@ public class WishPlan {
 
     private Long memberId;
 
+    /**
+     * 学生ID（教师代填时关联 t_teacher_student.id；普通会员方案为 NULL）
+     */
+    private Long studentId;
+
     private String planName;
 
     private Short planYear;
