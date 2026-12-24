@@ -18,19 +18,28 @@ import com.haifeng.admin.vo.major.ImportResultVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
+import com.haifeng.common.entity.algorithm.PlanTypeDict;
 import com.haifeng.common.entity.major.Major;
 import com.haifeng.common.entity.university.University;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
+import com.haifeng.common.mapper.algorithm.PlanTypeDictMapper;
 import com.haifeng.common.mapper.major.MajorMapper;
 import com.haifeng.common.mapper.university.UniversityMapper;
 import com.haifeng.common.service.algorithm.ProvinceReformService;
 import com.haifeng.common.service.algorithm.config.AdmissionGroupConfigService;
+import com.haifeng.common.service.algorithm.matcher.AdmissionSubjectRequirementValidator;
 import com.haifeng.common.util.SubjectCategoryUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,6 +64,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
     private final UniversityMapper universityMapper;
     private final ConstraintDictMapper constraintDictMapper;
     private final MajorMapper majorMapper;
+    private final PlanTypeDictMapper planTypeDictMapper;
     private final PlatformTransactionManager transactionManager;
     private final AdmissionGroupConfigService admissionGroupConfigService;
     /** common 端的改革字典查询（带进程内缓存），用于校验科类与省份改革模式一致 */
@@ -76,7 +86,8 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 dto.getRequirementType(),
                 dto.getEnrollmentCode(),
                 dto.getGroupCode(),
-                dto.getGroupName()
+                dto.getGroupName(),
+                dto.getPlanType()
         );
 
         // 批量获取大学名称
@@ -99,7 +110,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         // 通过大学名称查询大学信息（id + cityName）
         University university = getUniversityByName(dto.getUniversityName());
         String subjectType = validateSubjectType(dto.getSubjectType(), dto.getProvince(), dto.getYear());
-        validateGroupSubjects(dto.getSubjects(), dto.getProvince());
+        String planType = validatePlanType(dto.getPlanType());
 
         // 检查唯一约束
         Integer existingId = admissionGroupMapper.selectIdByBusinessKey(
@@ -122,8 +133,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         entity.setEnrollmentCode(dto.getEnrollmentCode());
         entity.setGroupCode(dto.getGroupCode());
         entity.setGroupName(dto.getGroupName());
-        entity.setSubjects(dto.getSubjects());
-        entity.setRequirementType(dto.getRequirementType());
+        entity.setPlanType(planType);
         entity.setDescription(dto.getDescription());
         entity.setUniversityId(university.getId());
         entity.setUniversityName(university.getName());
@@ -147,7 +157,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         // 通过大学名称查询大学信息（id + cityName）
         University university = getUniversityByName(dto.getUniversityName());
         String subjectType = validateSubjectType(dto.getSubjectType(), dto.getProvince(), dto.getYear());
-        validateGroupSubjects(dto.getSubjects(), dto.getProvince());
+        String planType = validatePlanType(dto.getPlanType());
 
         // 检查唯一约束（排除自己）
         Integer existingId = admissionGroupMapper.selectIdByBusinessKey(
@@ -169,8 +179,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         existing.setEnrollmentCode(dto.getEnrollmentCode());
         existing.setGroupCode(dto.getGroupCode());
         existing.setGroupName(dto.getGroupName());
-        existing.setSubjects(dto.getSubjects());
-        existing.setRequirementType(dto.getRequirementType());
+        existing.setPlanType(planType);
         existing.setDescription(dto.getDescription());
         existing.setUniversityId(university.getId());
         existing.setUniversityName(university.getName());
@@ -304,6 +313,8 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             throw new BusinessException(400, "文件类型不合法，只允许xlsx或xls");
         }
 
+        validateImportHeader(file);
+
         // ==================== 1. 解析Excel（事务外，避免长事务持有DB连接） ====================
         List<AdmissionImportDTO> dataList;
         try {
@@ -338,12 +349,10 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         Map<Integer, Map<String, ExistingMajorYear>> existingMajorYearsCache = new HashMap<>();
         // 业务键 -> Excel内已出现专业代码（Excel内去重）
         Map<String, Set<String>> groupMajorCodes = new HashMap<>();
+        // 业务键 -> Excel内已出现的招生类型（同一专业组只能有一个类型）
+        Map<String, String> groupPlanTypes = new HashMap<>();
         Map<AdmissionImportDTO, Integer> rowNumMap = new HashMap<>();
 
-        Set<String> validBatches = Set.of("本科批", "提前批", "专科批");
-        Set<String> validReqTypes = Set.of("不限", "2选1", "3选1", "必选1", "必选2", "必选3");
-        // 选科科目按省份取：省份科目池（浙江含「技术」）+ 传统文科/理科
-        Map<String, Set<String>> validSubjectsByProvince = new HashMap<>();
         Set<String> validEduLevels = Set.of("本科", "专科");
         Set<String> validProvinces = Set.of(
                 "北京", "天津", "河北", "山西", "内蒙古", "辽宁", "吉林", "黑龙江",
@@ -353,6 +362,8 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         );
         // 约束字典中启用中的名称（一次查询，全量行复用；报考限制条件必须命中）
         Set<String> activeConstraintNames = new HashSet<>(constraintDictMapper.selectActiveNames());
+        // 招生类型启用中的名称（一次查询，全量行复用）
+        Set<String> activePlanTypes = new HashSet<>(planTypeDictMapper.selectActivePlanTypes());
         // 专业库标准名白名单：二级专业列必须精确命中，挡住 AI 幻觉出的假专业名。
         // 只 trim、不做括号转换：写入值须精确等于 t_major.major_name，否则查组 && 匹配不到。
         Set<String> validMajorNames = majorMapper.selectList(
@@ -401,6 +412,10 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 errors.add("第" + rowNum + "行: 专业组代码不能为空");
                 continue;
             }
+            if (!StringUtils.hasText(dto.getPlanType())) {
+                errors.add("第" + rowNum + "行: 招生类型不能为空");
+                continue;
+            }
             if (!StringUtils.hasText(dto.getMajorCode())) {
                 errors.add("第" + rowNum + "行: 专业代码不能为空");
                 continue;
@@ -417,12 +432,16 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             String batch = dto.getBatch().trim();
             String subjectType = dto.getSubjectType().trim();
             String groupCode = dto.getGroupCode().trim();
+            String planType = dto.getPlanType().trim();
             String majorCode = dto.getMajorCode().trim();
             String majorName = dto.getMajorName().trim();
             String reqType = StringUtils.hasText(dto.getRequirementType()) ? dto.getRequirementType().trim() : null;
             String eduLevel = StringUtils.hasText(dto.getEducationLevel()) ? dto.getEducationLevel().trim() : null;
             if (uniName.length() > 50) {
                 errors.add("第" + rowNum + "行: 大学名长度不能超过50");
+            }
+            if (batch.length() > 50) {
+                errors.add("第" + rowNum + "行: 批次长度不能超过50");
             }
             if (dto.getEnrollmentCode() != null && dto.getEnrollmentCode().length() > 30) {
                 errors.add("第" + rowNum + "行: 省招代码长度不能超过30");
@@ -432,6 +451,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             }
             if (dto.getGroupName() != null && dto.getGroupName().length() > 100) {
                 errors.add("第" + rowNum + "行: 专业组名称长度不能超过100");
+            }
+            if (planType.length() > 50) {
+                errors.add("第" + rowNum + "行: 招生类型长度不能超过50");
             }
             if (majorCode.length() > 20) {
                 errors.add("第" + rowNum + "行: 专业代码长度不能超过20");
@@ -468,6 +490,11 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 }
             }
 
+            // ---- 招生类型：必须命中启用字典 ----
+            if (!activePlanTypes.contains(planType)) {
+                errors.add("第" + rowNum + "行: 招生类型[" + planType + "]不存在或未启用");
+            }
+
             // ---- 分数年份范围 ----
             if (dto.getScoreYear() < 2000 || dto.getScoreYear() > 2100) {
                 errors.add("第" + rowNum + "行: 分数年份[" + dto.getScoreYear() + "]不合法，只允许2000-2100");
@@ -478,10 +505,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 errors.add("第" + rowNum + "行: 省份[" + province + "]不合法");
             }
 
-            // ---- 批次枚举 ----
-            if (!validBatches.contains(batch)) {
-                errors.add("第" + rowNum + "行: 批次[" + batch + "]不合法，只允许：本科批/提前批/专科批");
-            }
+            // 批次支持自定义，仅校验非空与长度（对齐 t_admission_group.batch varchar(50)）
 
             // ---- 科类枚举 + 与该省该分数年份改革模式一致 ----
             // 省份/年份本身不合法时只校验枚举，避免按"传统文理"兜底给出误导性提示
@@ -495,63 +519,16 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 errors.add("第" + rowNum + "行: " + categoryError);
             }
 
-            // ---- 选科类型枚举 ----
-            if (StringUtils.hasText(reqType) && !validReqTypes.contains(reqType)) {
-                errors.add("第" + rowNum + "行: 选科类型[" + reqType + "]不合法，只允许：不限/2选1/3选1/必选1/必选2/必选3");
-            }
-
-            // ---- 科目枚举与数量 ----
-            List<String> subjectsList = new ArrayList<>();
-            if (StringUtils.hasText(dto.getSubjectsStr())) {
-                Set<String> validSubjects = validSubjectsByProvince.computeIfAbsent(province, this::allowedGroupSubjects);
-                String[] subjectArr = dto.getSubjectsStr().split("[,，]");
-                for (String subject : subjectArr) {
-                    String s = subject.trim();
-                    if (StringUtils.hasText(s)) {
-                        if (!validSubjects.contains(s)) {
-                            errors.add("第" + rowNum + "行: 科目[" + s + "]不合法，" + province + "只允许："
-                                    + String.join("/", validSubjects));
-                        } else {
-                            subjectsList.add(s);
-                        }
-                    }
-                }
-                if (subjectsList.size() > 6) {
-                    errors.add("第" + rowNum + "行: 科目数量不能超过6个");
-                }
+            // ---- 选科要求（明细级：统一 7 门科目池含技术 + 类型与科目数一致性，全省份同口径）----
+            String subjectError = AdmissionSubjectRequirementValidator.validateForImport(
+                    reqType, parseList(dto.getSubjectsStr()));
+            if (subjectError != null) {
+                errors.add("第" + rowNum + "行: " + subjectError);
             }
 
             // ---- 层次枚举 ----
             if (StringUtils.hasText(eduLevel) && !validEduLevels.contains(eduLevel)) {
                 errors.add("第" + rowNum + "行: 层次[" + eduLevel + "]不合法，只允许：本科/专科");
-            }
-
-            // ---- 选科类型与科目数量一致性 ----
-            if ((subjectsList.contains("文科") || subjectsList.contains("理科")) && subjectsList.size() != 1) {
-                errors.add("第" + rowNum + "行: 传统文科或理科必须单独填写，不能与其他科目混填");
-            } else if (StringUtils.hasText(reqType) && !subjectsList.isEmpty()) {
-                int count = subjectsList.size();
-                switch (reqType) {
-                    case "不限":
-                        break;
-                    case "2选1":
-                    case "必选2":
-                        if (count != 2) {
-                            errors.add("第" + rowNum + "行: 选科类型[" + reqType + "]需要2个科目，实际" + count + "个");
-                        }
-                        break;
-                    case "3选1":
-                    case "必选3":
-                        if (count != 3) {
-                            errors.add("第" + rowNum + "行: 选科类型[" + reqType + "]需要3个科目，实际" + count + "个");
-                        }
-                        break;
-                    case "必选1":
-                        if (count != 1) {
-                            errors.add("第" + rowNum + "行: 选科类型[必选1]需要1个科目，实际" + count + "个");
-                        }
-                        break;
-                }
             }
 
             // ---- 数值范围校验（对齐数据库类型，防止超限打崩DB）----
@@ -627,6 +604,12 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             // 导入分组键不含分数年份：统一组年份来自本次操作的快照，真实年份记在明细 history[].year。
             // 科类必须进业务键：同一院校物理类/历史类可能用相同组代码，不含科类会被合并成一组。
             String groupKey = buildGroupKey(uniName, province, batch, subjectType, groupCode);
+
+            // 同一业务键（同一专业组）的多行招生类型必须一致
+            String firstPlanType = groupPlanTypes.putIfAbsent(groupKey, planType);
+            if (firstPlanType != null && !firstPlanType.equals(planType)) {
+                errors.add("第" + rowNum + "行: 同一专业组招生类型不一致[" + firstPlanType + "/" + planType + "]");
+            }
 
             // 查询 DB 中该业务键对应的专业组（带缓存，null 也会缓存表示查过但不存在）
             AdmissionGroup existingGroup = existingGroupCache.get(groupKey);
@@ -742,8 +725,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                     .enrollmentCode(firstRow.getEnrollmentCode())
                     .groupCode(firstRow.getGroupCode().trim())
                         .groupName(StringUtils.hasText(firstRow.getGroupName()) ? firstRow.getGroupName().trim() : firstRow.getGroupCode().trim())
-                        .subjects(parseList(firstRow.getSubjectsStr()))
-                        .requirementType(StringUtils.hasText(firstRow.getRequirementType()) ? firstRow.getRequirementType().trim() : "不限")
+                        .planType(firstRow.getPlanType().trim())
                         .description(firstRow.getGroupDescription())
                         .isDeleted(false)
                         .createdAt(now)
@@ -765,15 +747,10 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                 if (StringUtils.hasText(firstRow.getGroupName())) {
                     existingGroup.setGroupName(firstRow.getGroupName());
                 }
-                if (StringUtils.hasText(firstRow.getSubjectsStr())) {
-                    existingGroup.setSubjects(parseList(firstRow.getSubjectsStr()));
-                }
-                if (StringUtils.hasText(firstRow.getRequirementType())) {
-                    existingGroup.setRequirementType(firstRow.getRequirementType());
-                }
                 if (StringUtils.hasText(firstRow.getGroupDescription())) {
                     existingGroup.setDescription(firstRow.getGroupDescription());
                 }
+                existingGroup.setPlanType(firstRow.getPlanType().trim());
                 existingGroup.setUpdatedAt(now);
                 try {
                     admissionGroupMapper.updateById(existingGroup);
@@ -801,6 +778,9 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                     }
 
                     List<String> constraintsList = parseList(row.getConstraintsStr());
+                    AdmissionSubjectRequirementValidator.Validated rowRequirement =
+                            AdmissionSubjectRequirementValidator.validate(
+                                    row.getRequirementType(), parseList(row.getSubjectsStr()));
                     Map<String, Object> historyEntry = new LinkedHashMap<>();
                     historyEntry.put("year", row.getScoreYear().intValue());
                     historyEntry.put("admissionCount", row.getAdmissionCount());
@@ -823,7 +803,8 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                                     .select(AdmissionMajorScore::getId, AdmissionMajorScore::getEducationLevel,
                                             AdmissionMajorScore::getDuration, AdmissionMajorScore::getTuition,
                                             AdmissionMajorScore::getDescription, AdmissionMajorScore::getExtraMajorNames,
-                                            AdmissionMajorScore::getConstraints));
+                                            AdmissionMajorScore::getConstraints, AdmissionMajorScore::getSubjects,
+                                            AdmissionMajorScore::getRequirementType));
 
                     if (existingMajor != null) {
                         // 补空不覆盖：DB 为空且导入有值才补齐静态字段，已有数据保留
@@ -855,6 +836,23 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                             existingMajor.setConstraints(constraintsList);
                             majorChanged = true;
                         }
+                        // 选科要求补空不覆盖：DB 的「不限」/空数组视为未设置，仅原为空且导入有值时补齐；
+                        // 合并后仍须满足统一校验口径，否则保持原值不动。
+                        List<String> mergedSubjects = isBlankList(existingMajor.getSubjects())
+                                ? rowRequirement.subjects() : existingMajor.getSubjects();
+                        String mergedReqType = isBlankRequirementType(existingMajor.getRequirementType())
+                                ? rowRequirement.requirementType() : existingMajor.getRequirementType();
+                        if (AdmissionSubjectRequirementValidator.validateForImport(mergedReqType, mergedSubjects) == null) {
+                            if (!rowRequirement.subjects().isEmpty() && isBlankList(existingMajor.getSubjects())) {
+                                existingMajor.setSubjects(rowRequirement.subjects());
+                                majorChanged = true;
+                            }
+                            if (!"不限".equals(rowRequirement.requirementType())
+                                    && isBlankRequirementType(existingMajor.getRequirementType())) {
+                                existingMajor.setRequirementType(rowRequirement.requirementType());
+                                majorChanged = true;
+                            }
+                        }
                         if (majorChanged) {
                             existingMajor.setUpdatedAt(now);
                             admissionMajorScoreMapper.updateById(existingMajor);
@@ -881,6 +879,8 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                                 .extraMajorNames(ctx.extraMajorNamesCache.get(row))
                                 .history(historyArray)
                                 .constraints(constraintsList)
+                                .subjects(rowRequirement.subjects())
+                                .requirementType(rowRequirement.requirementType())
                                 .createdAt(now)
                                 .updatedAt(now)
                                 .build();
@@ -989,6 +989,11 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         return list == null || list.isEmpty();
     }
 
+    /** DB 默认「不限」表示未设置选科约束，补空判定时与 null/空串等同。 */
+    private boolean isBlankRequirementType(String requirementType) {
+        return requirementType == null || requirementType.isBlank() || "不限".equals(requirementType.trim());
+    }
+
     /**
      * 错误列表统一截断：超过 MAX_ERROR_DISPLAY 条时提示总数，避免 msg 过长。
      */
@@ -1017,32 +1022,6 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         return count;
     }
 
-    /**
-     * 专业组选科要求允许出现的科目：该省科目池（默认六科，浙江七选三含「技术」）+ 传统文科/理科。
-     * 3+1+2 省份的科目池即默认六科（首选物理/历史 + 再选四科）。
-     */
-    private Set<String> allowedGroupSubjects(String province) {
-        Set<String> allowed = new LinkedHashSet<>(provinceReformService.getSubjectPool(province));
-        allowed.add(SubjectCategoryUtil.ARTS);
-        allowed.add(SubjectCategoryUtil.SCIENCE);
-        return allowed;
-    }
-
-    /** 单条新增/修改专业组时校验选科科目，口径与 Excel 导入一致。 */
-    private void validateGroupSubjects(List<String> subjects, String province) {
-        if (subjects == null || subjects.isEmpty()) {
-            return;
-        }
-        Set<String> allowed = allowedGroupSubjects(province);
-        List<String> invalid = subjects.stream()
-                .filter(subject -> subject == null || !allowed.contains(subject.trim()))
-                .toList();
-        if (!invalid.isEmpty()) {
-            throw new BusinessException(400, "科目" + invalid + "不合法，" + province + "只允许："
-                    + String.join("/", allowed));
-        }
-    }
-
     /** 导入时的专业组业务键（校验阶段与写库阶段必须同一口径）。 */
     private static String buildGroupKey(String universityName, String province, String batch,
                                         String subjectType, String groupCode) {
@@ -1062,6 +1041,54 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             throw new BusinessException(400, error);
         }
         return trimmed;
+    }
+
+    /** 校验招生类型必填且命中启用中的字典值，返回 trim 后的值。 */
+    private String validatePlanType(String planType) {
+        if (!StringUtils.hasText(planType)) {
+            throw new BusinessException(400, "招生类型不能为空");
+        }
+        String trimmed = planType.trim();
+        if (trimmed.length() > 50) {
+            throw new BusinessException(400, "招生类型不能超过50个字符");
+        }
+        Long count = planTypeDictMapper.selectCount(new LambdaQueryWrapper<PlanTypeDict>()
+                .eq(PlanTypeDict::getPlanType, trimmed)
+                .eq(PlanTypeDict::getIsActive, true));
+        if (count == null || count == 0) {
+            throw new BusinessException(400, "招生类型[" + trimmed + "]不存在或未启用");
+        }
+        return trimmed;
+    }
+
+    /** 导入文件必须包含“招生类型”列；缺列时直接返回单条明确错误。 */
+    private void validateImportHeader(MultipartFile file) {
+        try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
+            if (workbook.getNumberOfSheets() == 0) {
+                throw new BusinessException(400, "Excel文件中没有工作表");
+            }
+            Sheet sheet = workbook.getSheetAt(0);
+            Row header = sheet.getRow(0);
+            DataFormatter formatter = new DataFormatter();
+            boolean found = false;
+            if (header != null) {
+                for (int i = 0; i < header.getLastCellNum(); i++) {
+                    Cell cell = header.getCell(i);
+                    if (cell != null && "招生类型".equals(formatter.formatCellValue(cell).trim())) {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if (!found) {
+                throw new BusinessException(400, "缺少招生类型列");
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("读取Excel表头失败", e);
+            throw new BusinessException(400, "读取Excel文件失败: " + e.getMessage());
+        }
     }
 
     /** 科类校验的错误信息；合法时返回 null（单条新增/修改与 Excel 导入共用同一口径）。 */
@@ -1126,6 +1153,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         vo.setEnrollmentCode(entity.getEnrollmentCode());
         vo.setGroupCode(entity.getGroupCode());
         vo.setGroupName(entity.getGroupName());
+        vo.setPlanType(entity.getPlanType());
         vo.setSubjects(entity.getSubjects());
         vo.setRequirementType(entity.getRequirementType());
         vo.setMajorCount(entity.getMajorCount());
@@ -1154,6 +1182,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         vo.setEnrollmentCode(entity.getEnrollmentCode());
         vo.setGroupCode(entity.getGroupCode());
         vo.setGroupName(entity.getGroupName());
+        vo.setPlanType(entity.getPlanType());
         vo.setSubjects(entity.getSubjects());
         vo.setRequirementType(entity.getRequirementType());
         vo.setDescription(entity.getDescription());

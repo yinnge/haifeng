@@ -15,7 +15,7 @@ import lombok.NoArgsConstructor;
 import java.time.OffsetDateTime;
 
 /**
- * 高考批次字典实体
+ * 高考批次字典实体（批次名称 -> 资格线类型的最小映射）
  */
 @Data
 @Builder
@@ -33,26 +33,11 @@ public class GaokaoBatch {
     /** 年份 */
     private Short year;
 
-    /** 批次编码（如 BENKE_TIQIAN / BENKE，可扩展） */
-    private String batchCode;
-
-    /** 提前批分段（如 A/B/C，可为空） */
-    private String stage;
-
-    /** 批次名称 */
+    /** 批次名称（与专业组/档案中的 batch 中文名称对应，如 提前批A类） */
     private String batchName;
-
-    /** 志愿模式：PARALLEL / SEQUENTIAL / SINGLE */
-    private String volunteerMode;
-
-    /** 志愿/专业组数量 */
-    private Short groupCount;
 
     /** 该批次资格线类型（关联 t_score_line.line_type） */
     private String eligibilityLineType;
-
-    /** 排序值 */
-    private Short sortNo;
 
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;

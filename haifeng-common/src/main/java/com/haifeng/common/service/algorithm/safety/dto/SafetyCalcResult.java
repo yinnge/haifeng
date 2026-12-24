@@ -22,6 +22,10 @@ public class SafetyCalcResult {
     @Builder.Default
     private boolean dataSufficient = true;
 
+    /** 首年招生（组内无任何历史录取数据）；与"有历史但数据不足"区分，概率同样不可用 */
+    @Builder.Default
+    private boolean firstYear = false;
+
     public static SafetyCalcResult blocked(String reason) {
         return SafetyCalcResult.builder()
                 .safetyLevel(BigDecimal.ZERO)
@@ -49,5 +53,16 @@ public class SafetyCalcResult {
     /** 兼容旧调用：无历史数据同样属于"数据不足"，不再返回"禁" */
     public static SafetyCalcResult noData() {
         return insufficient("暂无历史录取数据，无法评估录取概率");
+    }
+
+    /** 首年招生：无任何历史，与断档（有数据但异常）严格区分，概率不可用 */
+    public static SafetyCalcResult firstYear() {
+        return SafetyCalcResult.builder()
+                .safetyLevel(null)
+                .levelShort("缺")
+                .safetyDescription("首年招生，暂无历史录取数据，概率不可用")
+                .dataSufficient(false)
+                .firstYear(true)
+                .build();
     }
 }

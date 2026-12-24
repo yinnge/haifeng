@@ -42,6 +42,13 @@ public class AdmissionMajorScore {
     @TableField(typeHandler = StringListTypeHandler.class)
     private List<String> extraMajorNames;
 
+    /** 选科科目数组（V98）：精确选科匹配以明细为准。 */
+    @TableField(typeHandler = StringListTypeHandler.class)
+    private List<String> subjects;
+
+    /** 选科要求类型（V98）：不限/2选1/3选1/必选1/必选2/必选3。 */
+    private String requirementType;
+
     @TableField(typeHandler = JsonbTypeHandler.class)
     private Object history;
 

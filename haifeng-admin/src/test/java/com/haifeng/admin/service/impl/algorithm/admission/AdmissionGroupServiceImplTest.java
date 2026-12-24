@@ -10,6 +10,7 @@ import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
+import com.haifeng.common.mapper.algorithm.PlanTypeDictMapper;
 import com.haifeng.common.mapper.university.UniversityMapper;
 import com.haifeng.common.mapper.major.MajorMapper;
 import com.haifeng.common.entity.major.Major;
@@ -78,6 +79,9 @@ class AdmissionGroupServiceImplTest {
     private ConstraintDictMapper constraintDictMapper;
 
     @Mock
+    private PlanTypeDictMapper planTypeDictMapper;
+
+    @Mock
     private TransactionStatus transactionStatus;
 
     @Mock
@@ -107,46 +111,53 @@ class AdmissionGroupServiceImplTest {
     @BeforeEach
     void setUp() {
         when(admissionGroupConfigService.get()).thenReturn(new Snapshot((short) 2026, "第四轮"));
+        lenient().when(planTypeDictMapper.selectActivePlanTypes()).thenReturn(List.of("普通"));
         lenient().when(provinceReformService.getReformModel(any(), any())).thenReturn("3+1+2");
         lenient().when(provinceReformService.getSubjectPool(any()))
                 .thenReturn(com.haifeng.common.service.algorithm.ProvinceReformService.DEFAULT_SUBJECT_POOL);
     }
 
     @Test
-    void importAcceptsTechnologyForZhejiangSubjectPool() {
+    void importWritesSubjectRequirementsToMajorDetail() {
         AdmissionImportDTO row = threePlusThreeRow("浙江", "物理,技术");
         when(provinceReformService.getReformModel(eq("浙江"), any())).thenReturn("3+3");
-        when(provinceReformService.getSubjectPool("浙江"))
-                .thenReturn(List.of("物理", "化学", "生物", "政治", "历史", "地理", "技术"));
         when(universityMapper.selectIdAndCityByName("测试大学"))
                 .thenReturn(University.builder().id(1L).name("测试大学").cityName("杭州").build());
         when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
         when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
         when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenReturn(transactionStatus);
-        ArgumentCaptor<AdmissionGroup> groupCaptor = ArgumentCaptor.forClass(AdmissionGroup.class);
-        when(admissionGroupMapper.insert(groupCaptor.capture())).thenAnswer(invocation -> {
+        when(admissionGroupMapper.insert(any(AdmissionGroup.class))).thenAnswer(invocation -> {
             invocation.<AdmissionGroup>getArgument(0).setId(100);
             return 1;
         });
+        ArgumentCaptor<AdmissionMajorScore> majorCaptor = ArgumentCaptor.forClass(AdmissionMajorScore.class);
+        when(admissionMajorScoreMapper.insert(majorCaptor.capture())).thenReturn(1);
 
         admissionGroupService.importData(buildExcel(row));
 
-        assertThat(groupCaptor.getValue().getSubjects()).containsExactly("物理", "技术");
+        assertThat(majorCaptor.getValue().getSubjects()).containsExactly("物理", "技术");
+        assertThat(majorCaptor.getValue().getRequirementType()).isEqualTo("2选1");
     }
 
     @Test
-    void importRejectsTechnologyOutsideZhejiang() {
+    void importAcceptsTechnologyOutsideZhejiang() {
         AdmissionImportDTO row = threePlusThreeRow("山东", "物理,技术");
         when(provinceReformService.getReformModel(eq("山东"), any())).thenReturn("3+3");
-        lenient().when(universityMapper.selectIdAndCityByName("测试大学"))
+        when(universityMapper.selectIdAndCityByName("测试大学"))
                 .thenReturn(University.builder().id(1L).name("测试大学").cityName("济南").build());
-        lenient().when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
-        lenient().when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+        when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+        when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenReturn(transactionStatus);
+        when(admissionGroupMapper.insert(any(AdmissionGroup.class))).thenAnswer(invocation -> {
+            invocation.<AdmissionGroup>getArgument(0).setId(100);
+            return 1;
+        });
+        ArgumentCaptor<AdmissionMajorScore> majorCaptor = ArgumentCaptor.forClass(AdmissionMajorScore.class);
+        when(admissionMajorScoreMapper.insert(majorCaptor.capture())).thenReturn(1);
 
-        assertThatThrownBy(() -> admissionGroupService.importData(buildExcel(row)))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("科目[技术]不合法，山东只允许：物理/化学/生物/政治/历史/地理/文科/理科");
-        verify(admissionGroupMapper, never()).insert(any(AdmissionGroup.class));
+        admissionGroupService.importData(buildExcel(row));
+
+        assertThat(majorCaptor.getValue().getSubjects()).containsExactly("物理", "技术");
     }
 
     private AdmissionImportDTO threePlusThreeRow(String province, String subjects) {
@@ -156,6 +167,75 @@ class AdmissionGroupServiceImplTest {
         row.setSubjectsStr(subjects);
         row.setRequirementType("2选1");
         return row;
+    }
+
+    @Test
+    void importRejectsMissingPlanTypeColumn() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        List<List<String>> headers = List.of(List.of("大学名"));
+        EasyExcel.write(out).head(headers).sheet("导入").doWrite(List.of(List.of("测试大学")));
+        MockMultipartFile file = new MockMultipartFile("file", "group.xlsx", XLSX_CONTENT_TYPE, out.toByteArray());
+
+        assertThatThrownBy(() -> admissionGroupService.importData(file))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("缺少招生类型列");
+        verify(transactionManager, never()).getTransaction(any(TransactionDefinition.class));
+    }
+
+    @Test
+    void importRejectsPlanTypeNotInActiveDict() {
+        AdmissionImportDTO row = validRow();
+        row.setPlanType("不存在类型");
+        MockMultipartFile file = buildExcel(row);
+        stubUniversity();
+        when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+
+        assertThatThrownBy(() -> admissionGroupService.importData(file))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("招生类型[不存在类型]不存在或未启用");
+        verify(admissionGroupMapper, never()).insert(any(AdmissionGroup.class));
+    }
+
+    @Test
+    void importRejectsDifferentPlanTypesWithinSameGroup() {
+        AdmissionImportDTO first = validRow();
+        first.setPlanType("普通");
+        AdmissionImportDTO second = validRow();
+        second.setMajorCode("080902");
+        second.setPlanType("国家专项");
+        MockMultipartFile file = buildExcel(List.of(first, second));
+        stubUniversity();
+        when(planTypeDictMapper.selectActivePlanTypes()).thenReturn(List.of("普通", "国家专项"));
+        when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+
+        assertThatThrownBy(() -> admissionGroupService.importData(file))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("同一专业组招生类型不一致");
+        verify(transactionManager, never()).getTransaction(any(TransactionDefinition.class));
+    }
+
+    @Test
+    void importPersistsPlanTypeOnNewGroup() {
+        AdmissionImportDTO row = validRow();
+        row.setPlanType("国家专项");
+        MockMultipartFile file = buildExcel(row);
+        stubUniversity();
+        when(planTypeDictMapper.selectActivePlanTypes()).thenReturn(List.of("国家专项"));
+        when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+        when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenReturn(transactionStatus);
+        ArgumentCaptor<AdmissionGroup> groupCaptor = ArgumentCaptor.forClass(AdmissionGroup.class);
+        when(admissionGroupMapper.insert(groupCaptor.capture())).thenAnswer(invocation -> {
+            invocation.<AdmissionGroup>getArgument(0).setId(100);
+            return 1;
+        });
+        when(admissionMajorScoreMapper.insert(any(AdmissionMajorScore.class))).thenReturn(1);
+
+        admissionGroupService.importData(file);
+
+        assertThat(groupCaptor.getValue().getPlanType()).isEqualTo("国家专项");
     }
 
     @Test
@@ -508,12 +588,12 @@ class AdmissionGroupServiceImplTest {
     private MockMultipartFile buildEnrollmentWorkbook(AdmissionImportDTO... rows) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         List<List<String>> headers = List.of("大学名", "年份", "省份", "批次", "科类", "专业组代码", "专业代码", "专业名称",
-                "专业组名称", "学制", "录取人数", "招生人数", "最低分").stream().map(List::of).toList();
+                "专业组名称", "招生类型", "学制", "录取人数", "招生人数", "最低分").stream().map(List::of).toList();
         // 直接写工作簿单元格，不调用只支持读取的 ExcelIntegerConverter。
         List<List<Object>> cells = Arrays.stream(rows).map(row -> Arrays.<Object>asList(
                 row.getUniversityName(), row.getScoreYear(), row.getProvince(), row.getBatch(), row.getSubjectType(),
-                row.getGroupCode(), row.getMajorCode(), row.getMajorName(), row.getGroupName(), row.getDuration(),
-                row.getAdmissionCount(), row.getEnrollmentCount(), row.getMinScore())).toList();
+                row.getGroupCode(), row.getMajorCode(), row.getMajorName(), row.getGroupName(), row.getPlanType(),
+                row.getDuration(), row.getAdmissionCount(), row.getEnrollmentCount(), row.getMinScore())).toList();
         EasyExcel.write(out).head(headers).sheet("导入").doWrite(cells);
         return new MockMultipartFile("file", "group.xlsx", XLSX_CONTENT_TYPE, out.toByteArray());
     }
@@ -539,7 +619,7 @@ class AdmissionGroupServiceImplTest {
         try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = workbook.createSheet("导入");
             Row header = sheet.createRow(0);
-            List<String> columns = List.of("大学名", "年份", "省份", "批次", "科类", "专业组代码", "专业代码", "专业名称", "学费");
+            List<String> columns = List.of("大学名", "年份", "省份", "批次", "科类", "专业组代码", "专业代码", "专业名称", "学费", "招生类型");
             for (int i = 0; i < columns.size(); i++) {
                 header.createCell(i).setCellValue(columns.get(i));
             }
@@ -553,6 +633,7 @@ class AdmissionGroupServiceImplTest {
                 row.createCell(5).setCellValue("G01");
                 row.createCell(6).setCellValue("08090" + (sameMajor ? 1 : i + 1));
                 row.createCell(7).setCellValue("计算机科学与技术");
+                row.createCell(9).setCellValue("普通");
                 Cell tuitionCell = row.createCell(8);
                 Object tuition = tuitionValues[i];
                 if (tuition instanceof Number amount) {
@@ -576,6 +657,7 @@ class AdmissionGroupServiceImplTest {
         row.setBatch("本科批");
         row.setSubjectType("物理类");
         row.setGroupCode("G01");
+        row.setPlanType("普通");
         row.setMajorCode("080901");
         row.setMajorName("计算机科学与技术");
         return row;

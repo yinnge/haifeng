@@ -82,7 +82,7 @@ class AdmissionMajorSearchPagerTest {
     }
 
     @Test
-    void defaultUsesGlobalSafetyThenSqlEnrollmentCountOrderAndKeepsMissingAfterZero() {
+    void defaultUsesSafetyAscendingAndKeepsMissingLast() {
         AdmissionGroupCriteria criteria = criteria(null);
         when(searchMapper.selectCandidatesByCondition(criteria)).thenReturn(List.of(
                 candidate(1, 50), candidate(2, 30), candidate(3, 20), candidate(4, 3), candidate(5, null)));
@@ -95,13 +95,13 @@ class AdmissionMajorSearchPagerTest {
         IPage<AdmissionMajorSearchPageVO> third = pager.page(criteria, ARCHIVE, UNFILTERED, 3, 2);
 
         assertThat(first.getTotal()).isEqualTo(5);
-        assertThat(ids(first)).containsExactly(3, 1);
+        assertThat(ids(first)).containsExactly(5, 1);
         assertThat(second.getTotal()).isEqualTo(-1);
-        assertThat(ids(second)).containsExactly(2, 5);
+        assertThat(ids(second)).containsExactly(2, 3);
         assertThat(ids(third)).containsExactly(4);
-        assertThat(second.getRecords().get(1).enrollmentCount()).isNull();
-        assertThat(second.getRecords().get(1).admissionCount()).isEqualTo(100);
-        assertThat(second.getRecords().get(1).major().getHistoryScores().get(0).getAdmissionCount()).isEqualTo(60);
+        assertThat(first.getRecords().get(0).enrollmentCount()).isNull();
+        assertThat(first.getRecords().get(0).admissionCount()).isEqualTo(100);
+        assertThat(first.getRecords().get(0).major().getHistoryScores().get(0).getAdmissionCount()).isEqualTo(60);
         assertThat(first.getRecords().get(0).groupId()).isEqualTo(9);
         assertThat(first.getRecords().get(0).universityId()).isEqualTo(773L);
         assertThat(first.getRecords().get(0).recommendationRate()).isEqualByComparingTo("20");
@@ -110,14 +110,14 @@ class AdmissionMajorSearchPagerTest {
     }
 
     @Test
-    void coldHighestValueInSecondChunkAppearsOnFirstPage() {
+    void coldLowestValueInSecondChunkAppearsOnFirstPage() {
         AdmissionGroupCriteria criteria = criteria(null);
         int last = 501;
         when(searchMapper.selectCandidatesByCondition(criteria)).thenReturn(IntStream.rangeClosed(1, last)
                 .mapToObj(id -> candidate(id, id == last ? null : 5)).toList());
         when(safetyService.calculateMajorSafety(any(), any(), any(), any(), any(), any())).thenAnswer(call -> {
             AdmissionMajorScore row = call.getArgument(1);
-            return safety(row.getId() == last ? "0.9" : "0.4");
+            return safety(row.getId() == last ? "0.1" : "0.4");
         });
         detailRows(last);
 

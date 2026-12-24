@@ -49,8 +49,8 @@ class AdmissionMajorSearchPager {
     IPage<AdmissionMajorSearchPageVO> page(AdmissionGroupCriteria criteria, MemberGaokao gaokao,
                                            AdmissionSafetyRange range, int page, int size) {
         long offset = (page - 1L) * size;
-        AdmissionGroupSort sort = criteria.getSort();
-        boolean sortBySafety = sort == null || sort.isSafety();
+        AdmissionGroupSort sort = criteria.getSort() == null ? AdmissionGroupSort.SAFETY_ASC : criteria.getSort();
+        boolean sortBySafety = sort.isSafety();
         boolean evaluateAll = sortBySafety || range.specified();
         List<AdmissionMajorSearchCandidate> candidates = evaluateAll
                 ? searchMapper.selectCandidatesByCondition(criteria)
@@ -157,7 +157,8 @@ class AdmissionMajorSearchPager {
         List<Integer> groupIds = page.stream().map(row -> row.candidate().getGroupId()).distinct().toList();
         Map<Integer, AdmissionGroup> groups = groupMapper.selectList(new LambdaQueryWrapper<AdmissionGroup>()
                 .select(AdmissionGroup::getId, AdmissionGroup::getUniversityId, AdmissionGroup::getUniversityName,
-                        AdmissionGroup::getGroupCode, AdmissionGroup::getGroupName, AdmissionGroup::getEnrollmentCode)
+                        AdmissionGroup::getGroupCode, AdmissionGroup::getGroupName, AdmissionGroup::getPlanType,
+                        AdmissionGroup::getEnrollmentCode)
                 .in(AdmissionGroup::getId, groupIds).eq(AdmissionGroup::getIsDeleted, false)).stream()
                 .collect(Collectors.toMap(AdmissionGroup::getId, row -> row));
         Map<Long, University> universities = loadUniversities(groups);
@@ -173,7 +174,7 @@ class AdmissionMajorSearchPager {
             records.add(new AdmissionMajorSearchPageVO(
                     admissionHistory.majorView(major, ranked.safety(), candidate.getSourceYear()), group.getId(),
                     group.getUniversityId(), group.getUniversityName(), group.getGroupCode(), group.getGroupName(),
-                    group.getEnrollmentCode(), candidate.getBatch(), candidate.getSourceYear(),
+                    group.getPlanType(), group.getEnrollmentCode(), candidate.getBatch(), candidate.getSourceYear(),
                     candidate.getSourceYear() < targetYear, candidate.getAdmissionCount(), candidate.getEnrollmentCount(),
                     university == null ? null : university.getRecommendationRate()));
         }

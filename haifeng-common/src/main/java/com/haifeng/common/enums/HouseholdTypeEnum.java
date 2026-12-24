@@ -11,8 +11,8 @@ import lombok.Getter;
 @AllArgsConstructor
 public enum HouseholdTypeEnum {
 
-    URBAN("城镇"),
-    RURAL("农村");
+    URBAN("城镇户籍"),
+    RURAL("农村户籍");
 
     @EnumValue
     private final String value;

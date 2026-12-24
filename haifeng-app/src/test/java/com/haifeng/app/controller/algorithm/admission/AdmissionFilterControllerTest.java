@@ -33,7 +33,6 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 import java.util.List;
-import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
@@ -70,39 +69,73 @@ class AdmissionFilterControllerTest {
     @ValueSource(strings = {GROUP_PATH, SEARCH_PATH})
     void bindsRepeatedAndIndexedFilterLists(String path) throws Exception {
         mvc.perform(pageRequest(path)
-                        .param("requiredSubjects", "化学", "生物")
-                        .param("includeConstraintCodes[0]", "COLOR")
-                        .param("includeConstraintCodes[1]", "HEIGHT")
-                        .param("excludeConstraintCodes", "VISION", "HEARING"))
+                        .param("requiredSubjects", "化学", "生物"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 
         AdmissionGroupQueryDTO query = captureQuery(path);
         assertThat(query.getRequiredSubjects()).containsExactly("化学", "生物");
-        assertThat(query.getIncludeConstraintCodes()).containsExactly("COLOR", "HEIGHT");
-        assertThat(query.getExcludeConstraintCodes()).containsExactly("VISION", "HEARING");
-        assertThat(query.isUnrestrictedSubjectsOnly()).isFalse();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {GROUP_PATH, SEARCH_PATH})
-    void bindsUnrestrictedSubjectsOnly(String path) throws Exception {
-        mvc.perform(pageRequest(path).param("unrestrictedSubjectsOnly", "true"))
-                .andExpect(status().isOk());
-
-        assertThat(captureQuery(path).isUnrestrictedSubjectsOnly()).isTrue();
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {GROUP_PATH, SEARCH_PATH})
-    void ignoresRetiredSubjectFilterParameter(String path) throws Exception {
-        mvc.perform(pageRequest(path).param("subjectFilter", "false"))
+    void bindsLocationsAndArrayFilters(String path) throws Exception {
+        mvc.perform(pageRequest(path)
+                        .param("locations[0].provinceName", "浙江")
+                        .param("locations[0].cities[0]", "杭州")
+                        .param("locations[0].cities[1]", "宁波")
+                        .param("locations[1].provinceName", "上海")
+                        .param("tags", "985", "211")
+                        .param("famousUnion", "C9")
+                        .param("nature", "公办")
+                        .param("educationLevel", "本科")
+                        .param("category", "综合")
+                        .param("department", "教育部")
+                        .param("planTypes", "普通", "国家专项")
+                        .param("catalogMajorIds", "101", "102")
+                        .param("minTuition", "0")
+                        .param("maxTuition", "8000")
+                        .param("sort", "RECOMMENDATION_RATE_DESC"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 
-        assertThat(BeanUtils.getPropertyDescriptor(AdmissionGroupQueryDTO.class, "subjectFilter")).isNull();
         AdmissionGroupQueryDTO query = captureQuery(path);
-        assertThat(query.isUnrestrictedSubjectsOnly()).isFalse();
+        assertThat(query.getLocations()).hasSize(2);
+        assertThat(query.getLocations().get(0).getProvinceName()).isEqualTo("浙江");
+        assertThat(query.getLocations().get(0).getCities()).containsExactly("杭州", "宁波");
+        assertThat(query.getLocations().get(1).getProvinceName()).isEqualTo("上海");
+        assertThat(query.getLocations().get(1).getCities()).isNull();
+        assertThat(query.getTags()).containsExactly("985", "211");
+        assertThat(query.getFamousUnion()).containsExactly("C9");
+        assertThat(query.getNature()).containsExactly("公办");
+        assertThat(query.getEducationLevel()).containsExactly("本科");
+        assertThat(query.getCategory()).containsExactly("综合");
+        assertThat(query.getDepartment()).containsExactly("教育部");
+        assertThat(query.getPlanTypes()).containsExactly("普通", "国家专项");
+        assertThat(query.getCatalogMajorIds()).containsExactly(101L, 102L);
+        assertThat(query.getMinTuition()).isZero();
+        assertThat(query.getMaxTuition()).isEqualTo(8000);
+        assertThat(query.getSort()).isEqualTo(com.haifeng.common.enums.AdmissionGroupSort.RECOMMENDATION_RATE_DESC);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {GROUP_PATH, SEARCH_PATH})
+    void ignoresRetiredFilterParameters(String path) throws Exception {
+        mvc.perform(pageRequest(path)
+                        .param("subjectFilter", "false")
+                        .param("unrestrictedSubjectsOnly", "true")
+                        .param("enrollmentCode", "A01")
+                        .param("groupName", "第一组")
+                        .param("includeConstraintCodes", "COLOR")
+                        .param("excludeConstraintCodes", "VISION"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        for (String property : List.of("subjectFilter", "unrestrictedSubjectsOnly", "enrollmentCode",
+                "groupName", "includeConstraintCodes", "excludeConstraintCodes")) {
+            assertThat(BeanUtils.getPropertyDescriptor(AdmissionGroupQueryDTO.class, property)).isNull();
+        }
+        AdmissionGroupQueryDTO query = captureQuery(path);
         assertThat(query.getRequiredSubjects()).isNullOrEmpty();
     }
 
@@ -110,24 +143,21 @@ class AdmissionFilterControllerTest {
     @ValueSource(strings = {GROUP_PATH, SEARCH_PATH})
     void rejectsListsOverTheirItemCountLimits(String path) throws Exception {
         expectBadRequest(pageRequest(path).param("requiredSubjects", "物理", "化学", "生物", "地理"));
-        expectBadRequest(pageRequest(path).param("includeConstraintCodes", constraintCodes(51)));
-        expectBadRequest(pageRequest(path).param("excludeConstraintCodes", constraintCodes(51)));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {GROUP_PATH, SEARCH_PATH})
     void rejectsInvalidFilterValuesAndBinding(String path) throws Exception {
-        expectBadRequest(pageRequest(path).param("unrestrictedSubjectsOnly", "not-a-boolean"));
         expectBadRequest(pageRequest(path).param("requiredSubjects", "科".repeat(11)));
-        expectBadRequest(pageRequest(path).param("includeConstraintCodes", "X".repeat(51)));
-        expectBadRequest(pageRequest(path).param("excludeConstraintCodes", "VISION", " "));
+        expectBadRequest(pageRequest(path).param("minTuition", "-1"));
+        expectBadRequest(pageRequest(path).param("minTuition", "5000").param("maxTuition", "1000"));
         expectBadRequest(pageRequest(path).param("requiredSubjects[256]", "化学"));
     }
 
     @Test
     void subjectOptionsAllowsAnonymousGetAndBindsGuestArchive() throws Exception {
         when(service.subjectFilterOptions(any(GuestArchiveQueryDTO.class))).thenReturn(
-                new AdmissionSubjectFilterOptionsVO("3+1+2", "物理类", true, List.of("化学", "生物")));
+                new AdmissionSubjectFilterOptionsVO("3+1+2", "物理类", List.of("化学", "生物")));
 
         mvc.perform(get(SUBJECT_OPTIONS_PATH)
                         .param("gaokaoProvince", "广西")
@@ -139,7 +169,6 @@ class AdmissionFilterControllerTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.reformModel").value("3+1+2"))
                 .andExpect(jsonPath("$.data.subjectCategory").value("物理类"))
-                .andExpect(jsonPath("$.data.unrestrictedSubjectsAvailable").value(true))
                 .andExpect(jsonPath("$.data.requiredSubjects", contains("化学", "生物")));
 
         ArgumentCaptor<GuestArchiveQueryDTO> captor = ArgumentCaptor.forClass(GuestArchiveQueryDTO.class);
@@ -234,10 +263,6 @@ class AdmissionFilterControllerTest {
 
     private static MockHttpServletRequestBuilder pageRequest(String path) {
         return get(path).param("batch", "本科批");
-    }
-
-    private static String[] constraintCodes(int count) {
-        return IntStream.rangeClosed(1, count).mapToObj(i -> "CODE_" + i).toArray(String[]::new);
     }
 
     @Configuration(proxyBeanMethods = false)

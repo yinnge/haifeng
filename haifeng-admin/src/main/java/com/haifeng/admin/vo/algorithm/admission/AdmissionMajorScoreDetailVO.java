@@ -18,6 +18,8 @@ public class AdmissionMajorScoreDetailVO {
     private String description;
     private List<Object> history;
     private List<String> constraints;
+    private List<String> subjects;
+    private String requirementType;
     private Boolean isDeleted;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;

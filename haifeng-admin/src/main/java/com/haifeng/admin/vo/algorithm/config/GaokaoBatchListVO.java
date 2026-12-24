@@ -14,19 +14,9 @@ public class GaokaoBatchListVO {
 
     private Short year;
 
-    private String batchCode;
-
-    private String stage;
-
     private String batchName;
 
-    private String volunteerMode;
-
-    private Short groupCount;
-
     private String eligibilityLineType;
-
-    private Short sortNo;
 
     private Boolean isDeleted;
 }

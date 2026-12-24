@@ -14,6 +14,7 @@ public record AdmissionMajorSearchPageVO(
         String universityName,
         String groupCode,
         String groupName,
+        String planType,
         String enrollmentCode,
         String batch,
         Short sourceYear,

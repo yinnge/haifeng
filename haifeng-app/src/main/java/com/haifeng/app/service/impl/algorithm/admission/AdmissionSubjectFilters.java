@@ -86,12 +86,9 @@ class AdmissionSubjectFilters {
     }
 
     record Profile(String reformModel, String subjectCategory, List<String> options, List<String> comparableSubjects) {
-        List<String> validateRequiredSubjects(List<String> required, boolean unrestrictedOnly) {
+        List<String> validateRequiredSubjects(List<String> required) {
             if (required == null || required.isEmpty()) {
                 return List.of();
-            }
-            if (unrestrictedOnly) {
-                throw new BusinessException(ResultCode.BAD_REQUEST, "不限选科不能与必选科目同时筛选");
             }
             if (!options.containsAll(required)) {
                 throw new BusinessException(ResultCode.BAD_REQUEST, "必选科目须来自当前高考档案可选项");
@@ -100,7 +97,7 @@ class AdmissionSubjectFilters {
         }
 
         AdmissionSubjectFilterOptionsVO toOptions() {
-            return new AdmissionSubjectFilterOptionsVO(reformModel, subjectCategory, true, options);
+            return new AdmissionSubjectFilterOptionsVO(reformModel, subjectCategory, options);
         }
     }
 }

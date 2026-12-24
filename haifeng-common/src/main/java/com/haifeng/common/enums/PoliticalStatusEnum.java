@@ -12,9 +12,9 @@ import lombok.Getter;
 public enum PoliticalStatusEnum {
 
     MASSES("群众"),
-    LEAGUE_MEMBER("共青团员"),
-    PARTY_MEMBER("中共党员"),
-    PROBATIONARY_PARTY_MEMBER("中共预备党员");
+    LEAGUE_MEMBER("团员"),
+    PARTY_MEMBER("党员"),
+    PROBATIONARY_PARTY_MEMBER("预备党员");
 
     @EnumValue
     private final String value;

@@ -160,6 +160,7 @@ public class PdfRenderData {
         private String cityName;
         private String groupCode;
         private String groupName;
+        private String planType;
         private String category;
         private String nature;
         private List<String> tags;
@@ -222,6 +223,7 @@ public class PdfRenderData {
         private String universityName;
         private String groupName;
         private String groupCode;
+        private String planType;
         private String majorName;
         private String majorCode;
         private String levelShort;

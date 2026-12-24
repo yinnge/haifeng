@@ -15,6 +15,7 @@ import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
 import com.haifeng.common.mapper.algorithm.ConstraintDictMapper;
+import com.haifeng.common.service.algorithm.matcher.AdmissionSubjectRequirementValidator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -48,6 +49,9 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
         if (StringUtils.hasText(dto.getEducationLevel())) {
             params.put("educationLevel", dto.getEducationLevel());
         }
+        if (StringUtils.hasText(dto.getRequirementType())) {
+            params.put("requirementType", dto.getRequirementType());
+        }
 
         IPage<AdmissionMajorScore> result = admissionMajorScoreMapper.selectPageCustom(page, params);
         return result.convert(this::convertToListVO);
@@ -67,6 +71,8 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
     public Integer add(AdmissionMajorScoreAddDTO dto) {
         validateTuition(dto.getTuition());
         validateGroupExists(dto.getGroupId());
+        AdmissionSubjectRequirementValidator.Validated requirement =
+                AdmissionSubjectRequirementValidator.validate(dto.getRequirementType(), dto.getSubjects());
 
         if (existsByGroupIdAndMajorCode(dto.getGroupId(), dto.getMajorCode(), null)) {
             throw new BusinessException(400, "该专业组内已存在相同的专业代码");
@@ -82,6 +88,8 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
         entity.setTuition(dto.getTuition());
         entity.setDescription(dto.getDescription());
         entity.setConstraints(normalizeAndValidateConstraints(dto.getConstraints()));
+        entity.setSubjects(requirement.subjects());
+        entity.setRequirementType(requirement.requirementType());
         entity.setIsDeleted(false);
 
         // 从 DTO 构建 history jsonb：优先使用多年度数组，否则用平铺分数字段构建单条
@@ -127,6 +135,15 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
         if (dto.getDescription() != null) existing.setDescription(dto.getDescription());
         if (dto.getConstraints() != null) {
             existing.setConstraints(normalizeAndValidateConstraints(dto.getConstraints()));
+        }
+        // null 表示保持原值；空列表表示显式清空。合并后用统一口径校验
+        if (dto.getRequirementType() != null || dto.getSubjects() != null) {
+            AdmissionSubjectRequirementValidator.Validated requirement =
+                    AdmissionSubjectRequirementValidator.validate(
+                            dto.getRequirementType() != null ? dto.getRequirementType() : existing.getRequirementType(),
+                            dto.getSubjects() != null ? dto.getSubjects() : existing.getSubjects());
+            existing.setRequirementType(requirement.requirementType());
+            existing.setSubjects(requirement.subjects());
         }
 
         // 更新 history：优先整体替换（前端提交全量多年度分数），否则用平铺字段按年份覆盖/追加
@@ -284,6 +301,8 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
         vo.setMajorCode(entity.getMajorCode());
         vo.setMajorName(entity.getMajorName());
         vo.setEducationLevel(entity.getEducationLevel());
+        vo.setSubjects(entity.getSubjects());
+        vo.setRequirementType(entity.getRequirementType());
         vo.setHistory(entity.getHistory() instanceof List ? (List<Object>) entity.getHistory() : Collections.emptyList());
         vo.setIsDeleted(entity.getIsDeleted());
         return vo;
@@ -302,6 +321,8 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
         vo.setDescription(entity.getDescription());
         vo.setHistory(entity.getHistory() instanceof List ? (List<Object>) entity.getHistory() : Collections.emptyList());
         vo.setConstraints(entity.getConstraints());
+        vo.setSubjects(entity.getSubjects());
+        vo.setRequirementType(entity.getRequirementType());
         vo.setIsDeleted(entity.getIsDeleted());
         vo.setCreatedAt(entity.getCreatedAt());
         vo.setUpdatedAt(entity.getUpdatedAt());

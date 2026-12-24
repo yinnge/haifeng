@@ -1116,7 +1116,7 @@
             <div class="profile-row">
                 <div class="profile-cell">
                     <span class="profile-label">学费承受度：</span>
-                    <span class="profile-value" th:text="${data.memberProfile?.tuitionAffordability != null ? data.memberProfile.tuitionAffordability : '-'}">-</span>
+                    <span class="profile-value" th:text="${data.memberProfile?.tuitionAffordability != null ? '¥' + #numbers.formatInteger(data.memberProfile.tuitionAffordability, 0) + ' 元/年' : '-'}">-</span>
                 </div>
                 <div class="profile-cell">
                     <span class="profile-label">地域约束：</span>
@@ -1248,6 +1248,8 @@
                     <td>
                         <span th:text="${row.groupCode}">-</span>
                         <span th:if="${row.groupName != null}" th:text="'(' + ${row.groupName} + ')'">-</span>
+                        <span th:if="${row.planType != null and !#strings.isEmpty(#strings.trim(row.planType)) and #strings.trim(row.planType) != '普通'}"
+                              th:text="'[' + ${#strings.trim(row.planType)} + ']'">-</span>
                     </td>
                     <td th:text="${row.majorName}">-</td>
                     <td th:text="${row.cityName}">-</td>
@@ -1274,6 +1276,7 @@
             <span th:text="${group.cityName}">-</span>
             <span th:if="${group.groupCode != null}"> | 专业组代码：<span th:text="${group.groupCode}">-</span></span>
             <span th:if="${group.groupName != null}"> | <span th:text="${group.groupName}">-</span></span>
+            <span th:if="${group.planType != null and !#strings.isEmpty(#strings.trim(group.planType)) and #strings.trim(group.planType) != '普通'}"> | 招生类型：<span th:text="${#strings.trim(group.planType)}">-</span></span>
             <span th:if="${group.category != null}"> | <span th:text="${group.category}">-</span></span>
             <span th:if="${group.nature != null}"> | <span th:text="${group.nature}">-</span></span>
         </div>

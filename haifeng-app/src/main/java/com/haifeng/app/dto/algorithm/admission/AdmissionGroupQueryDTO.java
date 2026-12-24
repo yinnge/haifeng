@@ -29,20 +29,9 @@ public class AdmissionGroupQueryDTO extends GuestArchiveQueryDTO {
     @Size(max = 50, message = "批次名称不能超过50字")
     private String batch;
 
-    /** 只保留无额外选科要求的组；不影响默认的档案选科匹配。 */
-    private boolean unrestrictedSubjectsOnly;
-
     /** 所列科目必须全部是专业组明确要求必选的科目。 */
     @Size(min = 1, max = 3, message = "必选科目须选择1到3门；不筛选时省略该参数")
     private List<@NotBlank @Size(max = 10) String> requiredSubjects;
-
-    /** 招生明细命中任一包含限制，使用约束字典 code。 */
-    @Size(min = 1, max = 50, message = "包含的报考限制须选择1到50项；不筛选时省略该参数")
-    private List<@NotBlank @Size(max = 50) String> includeConstraintCodes;
-
-    /** 招生明细命中任一排除限制，即不入选。 */
-    @Size(min = 1, max = 50, message = "排除的报考限制须选择1到50项；不筛选时省略该参数")
-    private List<@NotBlank @Size(max = 50) String> excludeConstraintCodes;
 
     /** 年学费下限（元/年，含），不传则不设下限。 */
     @PositiveOrZero(message = "最低学费不能小于0")
@@ -56,18 +45,20 @@ public class AdmissionGroupQueryDTO extends GuestArchiveQueryDTO {
     public boolean isTuitionRangeValid() {
         return minTuition == null || maxTuition == null || minTuition <= maxTuition;
     }
-
+// 院校查询
     @Size(max = 50, message = "院校名称不能超过50字")
     private String universityName;
+
+    /** 专业名称模糊查询：院校优先模式命中组内任一专业，专业优先模式命中当前明细行。 */
+    @Size(max = 50, message = "专业名称不能超过50字")
+    private String majorName;
 
     @Size(max = 50, message = "城市名称不能超过50字")
     private String cityName;
 
-    @Size(max = 100, message = "专业组名称不能超过100字")
-    private String groupName;
-
-    @Size(max = 30, message = "招生代码不能超过30字")
-    private String enrollmentCode;
+    /** 招生类型（字典中文值），多选时同一字段内任一命中（OR），与其他条件 AND。 */
+    @Size(min = 1, max = 50, message = "招生类型须选择1到50项；不筛选时省略该参数")
+    private List<@NotBlank(message = "招生类型不能为空") @Size(max = 50, message = "招生类型不能超过50字") String> planTypes;
 
     /** 安全系数下界（含），可选；null = 不限 */
     @DecimalMin(value = "0.0", message = "最小安全系数不能小于0")
@@ -79,7 +70,7 @@ public class AdmissionGroupQueryDTO extends GuestArchiveQueryDTO {
     @DecimalMax(value = "1.0", message = "最大安全系数不能超过1")
     private BigDecimal maxSafetyLevel;
 
-    /** 不传时按安全系数降序、计划招生人数降序。 */
+    /** 不传时按安全系数升序（从低到高）。 */
     private AdmissionGroupSort sort;
 
     /** 所选专业目录 ID，不是招生明细 ID；同字段内任一命中即可。 */

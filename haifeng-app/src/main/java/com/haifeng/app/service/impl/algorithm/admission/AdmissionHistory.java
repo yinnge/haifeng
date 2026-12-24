@@ -41,6 +41,11 @@ class AdmissionHistory {
                 .build()).toList();
     }
 
+    /** 判断专业在近 4 年窗口内是否有任何历史录取条目（不要求分数/位次字段完整） */
+    boolean hasHistory(AdmissionMajorScore major, short sourceYear) {
+        return recent(major == null ? null : major.getHistory(), sourceYear).findAny().isPresent();
+    }
+
     List<AdmissionGroup> forSafety(AdmissionMajorScore major, short sourceYear) {
         return recent(major.getHistory(), sourceYear).map(h -> AdmissionGroup.builder()
                 .year(year(h))
@@ -55,11 +60,18 @@ class AdmissionHistory {
     }
 
     AdmissionMajorPageVO majorView(AdmissionMajorScore major, SafetyCalcResult safety, short sourceYear) {
+        // 禁报原因优先于首年招生判断；仅无历史且非禁报时标首年招生
+        boolean firstYear = safety.isFirstYear()
+                || (!"禁".equals(safety.getLevelShort()) && !hasHistory(major, sourceYear));
+        String description = firstYear && safety.getSafetyLevel() == null
+                ? SafetyCalcResult.firstYear().getSafetyDescription()
+                : safety.getSafetyDescription();
         return AdmissionMajorPageVO.builder()
                 .id(major.getId())
                 .safetyLevel(safety.getSafetyLevel())
                 .levelShort(safety.getLevelShort())
-                .safetyDescription(safety.getSafetyDescription())
+                .safetyDescription(description)
+                .firstYear(firstYear)
                 .majorCode(major.getMajorCode())
                 .majorName(major.getMajorName())
                 .extraMajorNames(major.getExtraMajorNames() == null ? Collections.emptyList() : major.getExtraMajorNames())
@@ -68,6 +80,8 @@ class AdmissionHistory {
                 .tuition(major.getTuition())
                 .description(major.getDescription())
                 .constraints(major.getConstraints() == null ? Collections.emptyList() : major.getConstraints())
+                .subjects(major.getSubjects() == null ? Collections.emptyList() : major.getSubjects())
+                .requirementType(major.getRequirementType())
                 .historyScores(scores(major.getHistory(), sourceYear))
                 .build();
     }

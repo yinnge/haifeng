@@ -35,6 +35,9 @@ public interface AdmissionQueryService {
 
     List<AdmissionConstraintOptionVO> constraintFilterOptions();
 
+    /** 招生类型筛选下拉选项：启用中的字典值，按 sort_order 升序。 */
+    List<String> planTypeOptions();
+
     /**
      * 批量校验专业组是否仍存在于目录，返回仍有效的组 id 列表。
      */

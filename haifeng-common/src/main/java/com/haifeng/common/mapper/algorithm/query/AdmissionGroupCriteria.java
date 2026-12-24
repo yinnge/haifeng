@@ -19,12 +19,12 @@ public class AdmissionGroupCriteria {
     String userSubjects;
     /** 该省选考科目池（PG 数组字面量，如 {物理,化学,生物,政治,历史,地理,技术}），用于校验组内选科要求里的科目是否合法 */
     String groupSubjects;
-    boolean unrestrictedSubjectsOnly;
     List<String> requiredSubjects;
     String universityName;
+    String majorName;
     String cityName;
-    String groupName;
-    String enrollmentCode;
+    /** 招生类型筛选：同一字段内任一命中（OR），与其他条件 AND；空表示不筛选。 */
+    List<String> planTypes;
     AdmissionGroupSort sort;
     List<Location> locations;
     List<String> tags;
@@ -37,14 +37,11 @@ public class AdmissionGroupCriteria {
     String evaluationRound;
     List<String> evaluationGrades;
     List<Long> catalogMajorIds;
-    List<String> includeConstraintNames;
-    List<String> excludeConstraintNames;
     Integer minTuition;
     Integer maxTuition;
 
     public boolean isAdmissionDetailFilter() {
-        return isCatalogMajorFilter() || hasValues(includeConstraintNames) || hasValues(excludeConstraintNames)
-                || isTuitionFilter();
+        return isCatalogMajorFilter() || isTuitionFilter();
     }
 
     public boolean isTuitionFilter() {

@@ -494,6 +494,11 @@ public class WishPlanExcelUtil {
             b.append("省招代码:" + wrapBracket(group.getEnrollmentCode()), null, false, (short) 0);
             b.append("\n");
         }
+        String planType = group.getPlanType();
+        if (planType != null && !planType.isBlank() && !"普通".equals(planType.trim())) {
+            b.append("招生类型:" + wrapBracket(planType.trim()), null, false, (short) 0);
+            b.append("\n");
+        }
         return new RichTextSpec(b.text(), b.segments());
     }
 

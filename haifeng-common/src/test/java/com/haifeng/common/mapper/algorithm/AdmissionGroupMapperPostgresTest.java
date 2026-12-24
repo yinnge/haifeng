@@ -176,8 +176,8 @@ class AdmissionGroupMapperPostgresTest {
                             (47, '选科测试', '{物理,技术}', '必选2')
                         """);
                 statement.executeUpdate("""
-                        INSERT INTO t_admission_major_score (id, group_id)
-                        SELECT id, id FROM t_admission_group WHERE city_name = '选科测试'
+                        INSERT INTO t_admission_major_score (id, group_id, subjects, requirement_type)
+                        SELECT id, id, subjects, requirement_type FROM t_admission_group WHERE city_name = '选科测试'
                         """);
             }
             AdmissionGroupMapper groups = session.getMapper(AdmissionGroupMapper.class);
@@ -186,10 +186,6 @@ class AdmissionGroupMapperPostgresTest {
             assertSelection(groups, automatic, 21, 25, 27, 28, 29, 30, 31, 40, 41);
             assertMajorSelection(majors, automatic, 21, 25, 27, 28, 29, 30, 31, 40, 41);
 
-            AdmissionGroupCriteria unrestricted = subjectCriteria().unrestrictedSubjectsOnly(true).build();
-            assertSelection(groups, unrestricted, 21, 25, 40, 41);
-            assertMajorSelection(majors, unrestricted, 21, 25, 40, 41);
-
             AdmissionGroupCriteria required = subjectCriteria().requiredSubjects(List.of("物理", "化学")).build();
             assertSelection(groups, required, 28, 29);
             assertMajorSelection(majors, required, 28, 29);
@@ -197,18 +193,16 @@ class AdmissionGroupMapperPostgresTest {
             assertSelection(groups, singleRequired, 27, 28, 29);
             assertMajorSelection(majors, singleRequired, 27, 28, 29);
 
-            // 浙江科目池含「技术」：选科要求里出现「技术」时能正常参与匹配；其他省份科目池没有技术则不匹配。
-            String zhejiangPool = "{物理,化学,生物,政治,历史,地理,技术}";
-            AdmissionGroupCriteria withoutTechnology = subjectCriteria().userSubjects("{化学,生物,技术}").build();
-            assertSelection(groups, withoutTechnology, 21, 31, 40);
+            // 科目池统一 7 门含「技术」，全省份适用
             AdmissionGroupCriteria withTechnology = subjectCriteria()
-                    .userSubjects("{化学,生物,技术}").groupSubjects(zhejiangPool).build();
+                    .userSubjects("{化学,生物,技术}").build();
             assertSelection(groups, withTechnology, 21, 31, 40, 46);
             assertMajorSelection(majors, withTechnology, 21, 31, 40, 46);
             AdmissionGroupCriteria requiredTechnology = subjectCriteria()
-                    .userSubjects("{化学,生物,技术}").groupSubjects(zhejiangPool)
+                    .userSubjects("{化学,生物,技术}")
                     .requiredSubjects(List.of("技术")).build();
             assertSelection(groups, requiredTechnology, 46);
+            assertMajorSelection(majors, requiredTechnology, 46);
         }
     }
 
@@ -260,7 +254,7 @@ class AdmissionGroupMapperPostgresTest {
     }
 
     @Test
-    void catalogConstraintAndTuitionFiltersMustMatchTheSameActiveMajorDetail() throws SQLException {
+    void catalogAndTuitionFiltersMustMatchTheSameActiveMajorDetail() throws SQLException {
         try (FixtureSession fixture = openSession()) {
             SqlSession session = fixture.session();
             seed(session.getConnection());
@@ -288,27 +282,15 @@ class AdmissionGroupMapperPostgresTest {
             }
             AdmissionGroupMapper groups = session.getMapper(AdmissionGroupMapper.class);
             AdmissionMajorSearchMapper majors = session.getMapper(AdmissionMajorSearchMapper.class);
-            AdmissionGroupCriteria include = baseCriteria().cityName("标签测试")
-                    .includeConstraintNames(List.of("限制甲", "限制乙")).build();
-            assertSelection(groups, include, 21, 22, 24, 25, 27);
-            assertMajorSelection(majors, include, 2102, 2201, 2401, 2502, 2702);
+            AdmissionGroupCriteria catalogOnly = baseCriteria().cityName("标签测试").catalogMajorIds(List.of(101L)).build();
+            assertSelection(groups, catalogOnly, 21, 23, 24, 26, 27);
+            assertMajorSelection(majors, catalogOnly, 2101, 2301, 2401, 2601, 2701, 2702);
 
-            AdmissionGroupCriteria excludeWithCatalog = baseCriteria().cityName("标签测试").catalogMajorIds(List.of(101L))
-                    .excludeConstraintNames(List.of("限制丙", "未匹配")).build();
-            assertSelection(groups, excludeWithCatalog, 22, 23, 26, 27);
-            assertMajorSelection(majors, excludeWithCatalog, 2201, 2301, 2601, 2702);
-
-            AdmissionGroupCriteria.AdmissionGroupCriteriaBuilder combined = baseCriteria().cityName("标签测试")
-                    .catalogMajorIds(List.of(101L)).includeConstraintNames(List.of("限制甲", "限制乙"))
-                    .excludeConstraintNames(List.of("限制丙"));
-            AdmissionGroupCriteria withoutTuition = combined.build();
-            assertSelection(groups, withoutTuition, 22, 27);
-            assertMajorSelection(majors, withoutTuition, 2201, 2702);
-
-            // Group 27 has a row satisfying the tuition bound and another satisfying the catalog and constraints.
-            AdmissionGroupCriteria withTuition = combined.minTuition(1000).maxTuition(2000).build();
-            assertSelection(groups, withTuition, 22);
-            assertMajorSelection(majors, withTuition, 2201);
+            // Group 27 has rows matching the catalog but none inside the tuition range; group 21 has another raw row.
+            AdmissionGroupCriteria withTuition = baseCriteria().cityName("标签测试").catalogMajorIds(List.of(101L))
+                    .minTuition(1500).maxTuition(1600).build();
+            assertSelection(groups, withTuition, 21, 23, 24, 26);
+            assertMajorSelection(majors, withTuition, 2101, 2301, 2401, 2601);
         }
     }
 
@@ -429,7 +411,7 @@ class AdmissionGroupMapperPostgresTest {
     private static AdmissionGroupCriteria.AdmissionGroupCriteriaBuilder baseCriteria() {
         return AdmissionGroupCriteria.builder().province("广西").batchAliases("{本科批,本科一批}")
                 .startYear((short) 2023).endYear((short) 2025).userSubjects("{物理,化学,生物}")
-                .groupSubjects("{物理,化学,生物,政治,历史,地理}");
+                .groupSubjects("{物理,化学,生物,政治,历史,地理,技术}");
     }
 
     private static void installEnrollmentCountFunction(Statement statement) throws SQLException {
@@ -462,7 +444,8 @@ class AdmissionGroupMapperPostgresTest {
                     CREATE TEMP TABLE t_admission_major_score (
                         id INTEGER PRIMARY KEY, group_id INTEGER, major_id BIGINT,
                         major_code VARCHAR(20), major_name VARCHAR(100), history JSONB,
-                        constraints TEXT[], extra_major_names TEXT[], tuition INTEGER, is_deleted BOOLEAN DEFAULT FALSE
+                        constraints TEXT[], extra_major_names TEXT[], tuition INTEGER, is_deleted BOOLEAN DEFAULT FALSE,
+                        subjects TEXT[] DEFAULT '{}', requirement_type VARCHAR(10) DEFAULT '不限'
                     )
                     """);
             statement.executeUpdate("""

@@ -31,7 +31,7 @@ class AdmissionSubjectFiltersTest {
 
         assertThat(profile.toOptions().requiredSubjects()).containsExactly("物理", "化学", "技术");
         assertThat(profile.comparableSubjects()).contains("技术");
-        assertThat(profile.validateRequiredSubjects(List.of("技术"), false)).containsExactly("技术");
+        assertThat(profile.validateRequiredSubjects(List.of("技术"))).containsExactly("技术");
     }
 
     @Test
@@ -42,7 +42,7 @@ class AdmissionSubjectFiltersTest {
         var profile = filters.resolve(shandong);
 
         assertThat(profile.toOptions().requiredSubjects()).containsExactly("物理", "化学");
-        assertBadRequest(() -> profile.validateRequiredSubjects(List.of("技术"), false), "高考档案");
+        assertBadRequest(() -> profile.validateRequiredSubjects(List.of("技术")), "高考档案");
     }
 
     @ParameterizedTest
@@ -51,12 +51,10 @@ class AdmissionSubjectFiltersTest {
         var profile = filters.resolve(archive("3+1+2", first, "化学", "地理"));
 
         assertThat(profile.toOptions().subjectCategory()).isEqualTo(category);
-        assertThat(profile.toOptions().unrestrictedSubjectsAvailable()).isTrue();
         assertThat(profile.toOptions().requiredSubjects()).containsExactly("化学", "地理");
         assertThat(profile.comparableSubjects()).containsExactly(first, "化学", "地理");
-        assertThat(profile.validateRequiredSubjects(List.of("化学", "地理"), false)).containsExactly("化学", "地理");
-        assertBadRequest(() -> profile.validateRequiredSubjects(List.of(first), false), "高考档案");
-        assertBadRequest(() -> profile.validateRequiredSubjects(List.of("化学"), true), "同时筛选");
+        assertThat(profile.validateRequiredSubjects(List.of("化学", "地理"))).containsExactly("化学", "地理");
+        assertBadRequest(() -> profile.validateRequiredSubjects(List.of(first)), "高考档案");
     }
 
     @Test
@@ -66,7 +64,7 @@ class AdmissionSubjectFiltersTest {
         assertThat(profile.toOptions().subjectCategory()).isEqualTo("不分文理");
         assertThat(profile.toOptions().requiredSubjects()).containsExactly("历史", "政治");
         assertThat(profile.comparableSubjects()).containsExactly("历史", "政治");
-        assertBadRequest(() -> profile.validateRequiredSubjects(List.of("地理"), false), "高考档案");
+        assertBadRequest(() -> profile.validateRequiredSubjects(List.of("地理")), "高考档案");
     }
 
     @Test
@@ -84,8 +82,8 @@ class AdmissionSubjectFiltersTest {
         assertThat(profile.toOptions().subjectCategory()).isEqualTo(category);
         assertThat(profile.toOptions().requiredSubjects()).isEmpty();
         assertThat(profile.comparableSubjects()).containsExactly(first, second, third, category);
-        assertThat(profile.validateRequiredSubjects(null, true)).isEmpty();
-        assertBadRequest(() -> profile.validateRequiredSubjects(List.of(second), false), "高考档案");
+        assertThat(profile.validateRequiredSubjects(null)).isEmpty();
+        assertBadRequest(() -> profile.validateRequiredSubjects(List.of(second)), "高考档案");
     }
 
     @Test

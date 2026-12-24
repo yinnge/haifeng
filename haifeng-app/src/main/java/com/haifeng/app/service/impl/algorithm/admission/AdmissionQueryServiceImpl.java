@@ -70,6 +70,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     private final AdmissionMajorSearchPager majorSearchPager;
     private final AdmissionSubjectFilters subjectFilters;
     private final AdmissionConstraintFilters constraintFilters;
+    private final AdmissionPlanTypeFilters planTypeFilters;
     private final AdmissionGroupConfigService admissionGroupConfigService;
     private final SubjectEvaluationMapper subjectEvaluationMapper;
     /** 该省选考科目池（浙江含「技术」），供 SQL 校验专业组选科要求的科目合法性 */
@@ -91,8 +92,8 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         int page = dto.getPage();
         int size = dto.getSize();
         long offset = (page - 1L) * size;
-        AdmissionGroupSort sort = criteria.getSort();
-        boolean sortBySafety = sort == null || sort.isSafety();
+        AdmissionGroupSort sort = criteria.getSort() == null ? AdmissionGroupSort.SAFETY_ASC : criteria.getSort();
+        boolean sortBySafety = sort.isSafety();
 
         List<AdmissionGroup> groups;
         Map<Integer, SafetyCalcResult> precomputedMaxSafety;
@@ -169,6 +170,11 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         return constraintFilters.options();
     }
 
+    @Override
+    public List<String> planTypeOptions() {
+        return planTypeFilters.options();
+    }
+
     private MemberGaokao resolveArchive(GuestArchiveQueryDTO dto, short unifiedYear) {
         // 已登录优先服务端档案；游客用请求组装临时档案（不落库）。
         MemberGaokao gaokao = guestArchiveResolver.resolve(dto, unifiedYear);
@@ -181,13 +187,13 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     private AdmissionGroupCriteria buildCriteria(AdmissionGroupQueryDTO dto, MemberGaokao gaokao,
                                                  AdmissionGroupConfigService.Snapshot config) {
         AdmissionSubjectFilters.Profile subjects = subjectFilters.resolve(gaokao);
-        List<String> required = subjects.validateRequiredSubjects(dto.getRequiredSubjects(), dto.isUnrestrictedSubjectsOnly());
-        AdmissionConstraintFilters.Selection constraints = constraintFilters.resolve(
-                dto.getIncludeConstraintCodes(), dto.getExcludeConstraintCodes());
+        List<String> required = subjects.validateRequiredSubjects(dto.getRequiredSubjects());
+        AdmissionGroupSort sort = dto.getSort() == null ? AdmissionGroupSort.SAFETY_ASC : dto.getSort();
         String province = gaokao.getGaokaoProvince();
         String batchAliases = SubjectsArrayConverter.toPgArrayLiteral(batchAliasResolver.resolve(province, dto.getBatch()));
         String userSubjects = SubjectsArrayConverter.toPgArrayLiteral(subjects.comparableSubjects());
-        String groupSubjects = SubjectsArrayConverter.toPgArrayLiteral(provinceReformService.getSubjectPool(province));
+        // 科目白名单统一为 7 门（含技术），全省份适用；不再按省份科目池卡「技术」
+        String groupSubjects = SubjectsArrayConverter.toPgArrayLiteral(ProvinceReformService.ALL_ELECTIVE_SUBJECTS);
         short targetYear = config.unifiedYear();
         List<AdmissionGroupQueryDTO.Location> locations = dto.getLocations();
         List<String> evaluationGrades = dto.getEvaluationGrades();
@@ -198,12 +204,11 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .subjectCategories(SubjectCategoryUtil.visibleGroupCategories(subjects.subjectCategory()))
                 .userSubjects(userSubjects == null ? "{}" : userSubjects)
                 .groupSubjects(groupSubjects == null ? "{}" : groupSubjects)
-                .unrestrictedSubjectsOnly(dto.isUnrestrictedSubjectsOnly()).requiredSubjects(required)
-                .includeConstraintNames(constraints.includeNames()).excludeConstraintNames(constraints.excludeNames())
+                .requiredSubjects(required)
                 .minTuition(dto.getMinTuition()).maxTuition(dto.getMaxTuition())
-                .universityName(dto.getUniversityName()).cityName(dto.getCityName())
-                .groupName(dto.getGroupName()).enrollmentCode(dto.getEnrollmentCode())
-                .sort(dto.getSort())
+                .universityName(dto.getUniversityName()).majorName(dto.getMajorName()).cityName(dto.getCityName())
+                .planTypes(planTypeFilters.resolve(dto.getPlanTypes()))
+                .sort(sort)
                 .locations(locations == null ? null : locations.stream()
                         .map(location -> new AdmissionGroupCriteria.Location(location.getProvinceName(), location.getCities()))
                         .toList())
@@ -556,6 +561,13 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         if (best != null) {
             return new GroupSafetyCalculation(best, true);
         }
+        // 新组与断档严格区分：组内所有专业均无历史录取条目 = 首年招生，概率不可用，
+        // 不能进入 ScoreBasedCalculator 的断档检测，也不与「有历史但数据不足」混为一谈。
+        boolean anyHistory = majors.stream()
+                .anyMatch(major -> admissionHistory.hasHistory(major, group.getYear()));
+        if (!anyHistory) {
+            return new GroupSafetyCalculation(SafetyCalcResult.firstYear(), true);
+        }
         return new GroupSafetyCalculation(SafetyCalcResult.insufficient(firstInsufficientReason != null
                 ? firstInsufficientReason : "组内专业均缺少历史数据"), true);
     }
@@ -644,7 +656,8 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                     majorsByGroupId.getOrDefault(group.getId(), Collections.emptyList());
             SafetyCalcResult maxSafety = calculateGroupMaxSafetyBounded(
                     group, gaokao, userConstraints, majors, ctx, null).result();
-            voList.add(buildGroupVO(group, gaokao, maxSafety, universities, matchFavoriteSubjects(gaokao, group)));
+            voList.add(buildGroupVO(group, gaokao, maxSafety, universities,
+                    matchFavoriteSubjects(gaokao, group, majors)));
         }
         return FavoriteGroupsVO.builder()
                 .groups(voList)
@@ -675,25 +688,23 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         if (!SubjectCategoryUtil.isVisible(group.getSubjectType(), SubjectCategoryUtil.resolve(gaokao))) {
             throw new BusinessException(ResultCode.ADMISSION_GROUP_NOT_FOUND);
         }
-        // 与列表同口径：组内选科要求同样必须匹配（3+3 的「不分文理」只放开科类，不代表选科无要求）
-        if (!subjectMatcher.match(gaokao, group).isMatch()) {
+        // 方案 A：与列表同口径，组内任一有效明细满足考生选科即可查看（3+3 的「不分文理」只放开科类）
+        List<AdmissionMajorScore> groupMajors = admissionMajorScoreMapper.selectList(
+                new LambdaQueryWrapper<AdmissionMajorScore>()
+                        .eq(AdmissionMajorScore::getGroupId, dto.getGroupId())
+                        .eq(AdmissionMajorScore::getIsDeleted, false));
+        if (!subjectMatcher.matchAny(gaokao, group, groupMajors).isMatch()) {
             throw new BusinessException(ResultCode.ADMISSION_GROUP_NOT_FOUND);
         }
 
-        LambdaQueryWrapper<AdmissionMajorScore> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(AdmissionMajorScore::getGroupId, dto.getGroupId())
-               .eq(AdmissionMajorScore::getIsDeleted, false);
-
         String majorName = dto.getMajorName();
         String majorCode = dto.getMajorCode();
-        if (majorName != null && !majorName.isBlank()) {
-            wrapper.like(AdmissionMajorScore::getMajorName, majorName);
-        }
-        if (majorCode != null && !majorCode.isBlank()) {
-            wrapper.like(AdmissionMajorScore::getMajorCode, majorCode);
-        }
-
-        List<AdmissionMajorScore> majors = admissionMajorScoreMapper.selectList(wrapper);
+        List<AdmissionMajorScore> majors = groupMajors.stream()
+                .filter(major -> majorName == null || majorName.isBlank()
+                        || (major.getMajorName() != null && major.getMajorName().contains(majorName)))
+                .filter(major -> majorCode == null || majorCode.isBlank()
+                        || (major.getMajorCode() != null && major.getMajorCode().contains(majorCode)))
+                .toList();
         long offset = (dto.getPage() - 1L) * dto.getSize();
         if (offset >= majors.size()) {
             // 保持原契约：无记录（含越界页）返回 total=0。
@@ -724,10 +735,11 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     private record MajorSafety(AdmissionMajorScore major, SafetyCalcResult safety) {
     }
 
-    private SubjectMatchResult matchFavoriteSubjects(MemberGaokao gaokao, AdmissionGroup group) {
+    private SubjectMatchResult matchFavoriteSubjects(MemberGaokao gaokao, AdmissionGroup group,
+                                                     List<AdmissionMajorScore> majors) {
         String userCategory = SubjectCategoryUtil.resolve(gaokao);
         return SubjectCategoryUtil.isVisible(group.getSubjectType(), userCategory)
-                ? subjectMatcher.match(gaokao, group)
+                ? subjectMatcher.matchAny(gaokao, group, majors)
                 : SubjectMatchResult.fail("该专业组为" + group.getSubjectType() + "，与你的科类" + userCategory + "不符");
     }
 
@@ -749,6 +761,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .safetyLevel(maxSafety.getSafetyLevel())
                 .levelShort(maxSafety.getLevelShort())
                 .safetyDescription(maxSafety.getSafetyDescription())
+                .firstYear(maxSafety.isFirstYear())
                 .universityName(group.getUniversityName())
                 .universityImageUrl(university != null ? university.getImageUrl() : null)
                 .provinceName(university != null ? university.getProvinceName() : null)
@@ -766,6 +779,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 .subjectType(group.getSubjectType())
                 .groupCode(group.getGroupCode())
                 .groupName(group.getGroupName())
+                .planType(group.getPlanType())
                 .subjects(group.getSubjects())
                 .requirementType(group.getRequirementType())
                 .description(group.getDescription())

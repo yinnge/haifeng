@@ -72,6 +72,15 @@ class AdmissionQueryControllerTest {
     }
 
     @Test
+    void bindsPlanTypesAsMultiSelectList() throws Exception {
+        mvc.perform(get(PATH).param("batch", "本科批")
+                        .param("planTypes", "国家专项", "地方专项"))
+                .andExpect(status().isOk());
+
+        assertThat(captureQuery().getPlanTypes()).containsExactly("国家专项", "地方专项");
+    }
+
+    @Test
     void bindsIndexedOptionValuesWithoutTrimmingOrSplitting() throws Exception {
         mvc.perform(get(PATH).param("batch", "本科批")
                         .param("tags[0]", "特色,实验班")

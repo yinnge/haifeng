@@ -27,26 +27,24 @@ class AdmissionMajorSearchMapperTest {
         AdmissionGroupCriteria criteria = criteriaBuilder()
                 .locations(List.of(new AdmissionGroupCriteria.Location("浙江", List.of("杭州"))))
                 .requiredSubjects(List.of("物理", "化学"))
-                .catalogMajorIds(List.of(101L, 102L)).includeConstraintNames(List.of("限制甲"))
-                .excludeConstraintNames(List.of("限制乙")).minTuition(0).maxTuition(8000).build();
+                .catalogMajorIds(List.of(101L, 102L)).minTuition(0).maxTuition(8000).build();
         BoundSql count = boundSql("countByCondition", criteria);
         BoundSql candidates = boundSql("selectCandidatesByCondition", criteria);
         BoundSql page = boundSql("selectPageByCondition", criteria);
 
         String countSql = sql(count);
         String body = countSql.substring(countSql.indexOf(" FROM t_admission_group g"));
-        assertThat(sql(candidates)).endsWith(body + " ORDER BY major_enrollment_count DESC NULLS LAST, " + TIE_BREAKERS);
+        assertThat(sql(candidates)).endsWith(body + " ORDER BY " + TIE_BREAKERS);
         assertThat(sql(page)).isEqualTo(sql(candidates) + " LIMIT ? OFFSET ?");
         assertThat(body).contains("JOIN t_admission_major_score m ON m.group_id = g.id",
                         "LEFT JOIN t_universities u ON u.id = g.university_id AND u.status = 1",
                         "g.province = ? AND g.batch = ANY(?::text[]) AND g.year BETWEEN ? AND ? AND g.is_deleted = FALSE",
-                        "g.subjects && ?::text[]", "AND g.subjects @> ?", "u.province_name = ?", "u.city_name = ANY(?)",
+                        "m.subjects && ?::text[]", "AND m.subjects @> ?", "u.province_name = ?", "u.city_name = ANY(?)",
                         "m.is_deleted = FALSE", "m.major_id IN (SELECT id FROM selected_catalog_major)",
                         "m.major_id IS NULL AND m.major_name IN (SELECT unique_name FROM selected_catalog_major)",
                         "m.extra_major_names && ARRAY(SELECT any_name::text FROM selected_catalog_major)",
-                        "m.constraints && ?", "NOT COALESCE(m.constraints && ?, FALSE)",
                         "m.tuition IS NOT NULL", "m.tuition >= ?", "m.tuition <= ?")
-                .doesNotContain("EXISTS", "major_code", "history", "enrollment_count", "ORDER BY");
+                .doesNotContain("EXISTS", "major_code", "history", "enrollment_count", "m.constraints", "ORDER BY");
         assertThat(sql(candidates)).contains("SELECT m.id, m.group_id, g.year AS source_year, g.batch,",
                         "WHERE h.entry ->> 'year' = g.year::text", "AS major_admission_count")
                 .containsPattern("fn_admission_enrollment_count\\(m\\.history,\\s*g\\.year\\) AS major_enrollment_count")

@@ -61,6 +61,9 @@ public class WishGroupSnapshot {
 
     private String groupName;
 
+    /** 招生类型（中文统一命名，创建快照时复制自专业组） */
+    private String planType;
+
     @TableField(typeHandler = StringListTypeHandler.class)
     private List<String> subjects;
 

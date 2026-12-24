@@ -27,6 +27,7 @@ import com.haifeng.common.mapper.user.MemberMapper;
 import com.haifeng.common.mapper.user.MemberOrderMapper;
 import com.haifeng.common.mapper.user.ReferralCommissionMapper;
 import com.haifeng.common.response.ResultCode;
+import com.haifeng.common.service.ai.AiQuotaService;
 import com.haifeng.common.util.CryptoUtil;
 import com.haifeng.common.util.DesensitizeUtil;
 import com.haifeng.common.util.JwtUtil;
@@ -59,6 +60,7 @@ public class MemberServiceImpl implements MemberService {
     private final SecurityProperties securityProperties;
     private final StringRedisTemplate redisTemplate;
     private final JwtUtil jwtUtil;
+    private final AiQuotaService quotaService;
 
     @Override
     public IPage<MemberListVO> page(MemberQueryDTO dto) {
@@ -232,6 +234,9 @@ public class MemberServiceImpl implements MemberService {
         // 否则生产 Redis 中存在版本号会导致用户旧 access token 立即失效，
         // 引发「用户不存在」且必须重登（VIP 也不实时）。VIP 实时性由 AuthAspect.checkVip 回退 DB 查询保证。
 
+        // 8.1 付费成功：按 api_number 发放 PDF 导出次数（不按日重置，累积可用）
+        int grantedQuota = quotaService.grant(id);
+
         // 9. 创建订单记录
         Long orderId = SnowflakeIdGenerator.nextId();
         Long operatorId = SecurityUtil.getCurrentAdminId();
@@ -258,6 +263,7 @@ public class MemberServiceImpl implements MemberService {
                 .remark(dto.getRemark())
                 .status(OrderStatus.COMPLETED)
                 .paymentMethod("offline")
+                .grantedPdfQuota(grantedQuota)
                 .deleted(false)
                 .createdAt(now)
                 .updatedAt(now)
@@ -274,10 +280,11 @@ public class MemberServiceImpl implements MemberService {
                 ? NotificationType.MEMBER_ACTIVATION_SUCCESS
                 : NotificationType.MEMBER_RENEWED;
         String title = orderType == OrderType.NEW ? "会员开通成功" : "会员续费成功";
-        String content = String.format("您的%s会员已%s，有效期至%s",
+        String content = String.format("您的%s会员已%s，有效期至%s，本次获赠%d次PDF报告导出机会",
                 targetType.getDesc(),
                 orderType == OrderType.NEW ? "开通" : "续费",
-                newExpireAt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+                newExpireAt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
+                grantedQuota);
         notificationService.sendNotification(member.getId(), notificationType, title, content, orderId);
 
         log.info("会员开通/续费成功: userId={}, orderType={}, targetType={}, orderId={}, amount={}",
@@ -311,15 +318,18 @@ public class MemberServiceImpl implements MemberService {
             throw new BusinessException(400, "数据已被其他人修改，请刷新后重试");
         }
 
+        // 授予老师身份时同样按 api_number 发放 PDF 导出次数（与付费开通一致，不按日重置）
+        int grantedQuota = newVal ? quotaService.grant(id) : 0;
+
         // 发送通知
         NotificationType notificationType = newVal ? NotificationType.TEACHER_GRANTED : NotificationType.TEACHER_REVOKED;
         String title = newVal ? "老师身份已开通" : "老师身份已撤销";
         String content = newVal
-                ? "您已被授予「老师」身份，现可访问老师专属内容。"
+                ? String.format("您已被授予「老师」身份，现可访问老师专属内容，并获赠%d次PDF报告导出机会。", grantedQuota)
                 : "您的「老师」身份已被撤销，老师专属内容将无法继续访问。";
         notificationService.sendNotification(member.getId(), notificationType, title, content, id);
 
-        log.info("设置老师身份成功: userId={}, isTeacher={}", id, newVal);
+        log.info("设置老师身份成功: userId={}, isTeacher={}, grantedQuota={}", id, newVal, grantedQuota);
     }
 
     /**

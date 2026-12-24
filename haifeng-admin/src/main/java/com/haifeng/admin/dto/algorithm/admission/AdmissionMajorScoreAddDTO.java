@@ -47,6 +47,14 @@ public class AdmissionMajorScoreAddDTO {
     @Size(max = 20, message = "报考限制条件数量不能超过20")
     private List<@Size(max = 100, message = "报考限制条件名称长度不能超过100") String> constraints;
 
+    /** 选科科目数组（V98）：7 门科目池（含技术），兼容文科/理科；明细级精确选科要求。 */
+    @Size(max = 6, message = "科目数量不能超过6个")
+    private List<@Size(max = 10, message = "科目名称长度不能超过10") String> subjects;
+
+    /** 选科要求类型（V98）：不限/2选1/3选1/必选1/必选2/必选3。 */
+    @Size(max = 10, message = "选科要求类型不能超过10个字符")
+    private String requirementType;
+
     /**
      * 可选：多年度分数数组（优先于平铺分数字段）。
      * <p>元素结构：{ year, admissionCount, enrollmentCount, minScore, minRank, avgScore, avgRank, maxScore, maxRank }。

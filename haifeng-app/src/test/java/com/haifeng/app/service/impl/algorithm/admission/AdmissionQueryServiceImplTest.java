@@ -81,6 +81,7 @@ class AdmissionQueryServiceImplTest {
     @Mock private SafetyComputeLock safetyComputeLock;
     @Mock private AdmissionMajorSearchPager majorSearchPager;
     @Mock private AdmissionConstraintFilters constraintFilters;
+    @Mock private com.haifeng.common.mapper.algorithm.PlanTypeDictMapper planTypeDictMapper;
     @Mock private AdmissionGroupConfigService admissionGroupConfigService;
     @Mock private SubjectEvaluationMapper subjectEvaluationMapper;
     @Mock private com.haifeng.common.service.algorithm.ProvinceReformService provinceReformService;
@@ -99,7 +100,7 @@ class AdmissionQueryServiceImplTest {
                 constraintMatcher, batchAliasResolver, groupSafetyCache, computeExecutor,
                 safetyComputeLock, new AdmissionHistory(new ObjectMapper()), majorSearchPager,
                 new AdmissionSubjectFilters(subjectMatcher, provinceReformService),
-                constraintFilters,
+                constraintFilters, new AdmissionPlanTypeFilters(planTypeDictMapper),
                 admissionGroupConfigService, subjectEvaluationMapper, provinceReformService);
         lenient().when(provinceReformService.getSubjectPool(any()))
                 .thenReturn(com.haifeng.common.service.algorithm.ProvinceReformService.DEFAULT_SUBJECT_POOL);
@@ -107,8 +108,6 @@ class AdmissionQueryServiceImplTest {
                 .thenReturn(new AdmissionGroupConfigService.Snapshot((short) 2026, "第四轮"));
         dto = new AdmissionGroupQueryDTO();
         dto.setBatch("本科批");
-        lenient().when(constraintFilters.resolve(null, null))
-                .thenReturn(new AdmissionConstraintFilters.Selection(List.of(), List.of()));
         dto.setPage(1);
         dto.setSize(10);
         lenient().when(archiveResolver.resolve(any(), anyShort())).thenReturn(MemberGaokao.builder().gaokaoProvince("山西")
@@ -293,8 +292,8 @@ class AdmissionQueryServiceImplTest {
 
         assertThat(first.getTotal()).isEqualTo(12);
         assertThat(first.getRecords()).extracting(AdmissionGroupPageVO::getId)
-                .containsExactly(11, 1, 2, 3, 4, 5, 6, 7, 8, 12);
-        assertThat(second.getRecords()).extracting(AdmissionGroupPageVO::getId).containsExactly(10, 9);
+                .containsExactly(10, 1, 2, 3, 4, 5, 6, 7, 8, 12);
+        assertThat(second.getRecords()).extracting(AdmissionGroupPageVO::getId).containsExactly(11, 9);
         assertThat(second.getTotal()).isEqualTo(-1);
         verify(groupMapper, never()).selectPageByCondition(any(), eq(10), anyLong());
         verify(groupMapper, never()).countByCondition(any());
@@ -392,12 +391,14 @@ class AdmissionQueryServiceImplTest {
     }
 
     private static AdmissionGroupCriteria criteria(AdmissionGroupSort sort) {
+        AdmissionGroupSort effectiveSort = sort == null ? AdmissionGroupSort.SAFETY_ASC : sort;
         return AdmissionGroupCriteria.builder().province("山西").batchAliases(BATCH_ALIASES)
                 .startYear((short) 2022).endYear((short) 2026)
                 .subjectCategories(List.of("物理类", "不分文理"))
                 .userSubjects("{物理,化学,生物,理科}")
-                .groupSubjects("{物理,化学,生物,政治,历史,地理}").sort(sort)
-                .requiredSubjects(List.of()).includeConstraintNames(List.of()).excludeConstraintNames(List.of()).build();
+                .groupSubjects("{物理,化学,生物,政治,历史,地理,技术}").sort(effectiveSort)
+                .requiredSubjects(List.of())
+                .planTypes(List.of()).build();
     }
 
     private static GroupSafetyCache.CachedSafety exact(String level) {
@@ -443,12 +444,8 @@ class AdmissionQueryServiceImplTest {
         dto.setCatalogMajorIds(List.of(42L, 43L));
         dto.setUniversityName("大学");
         dto.setRequiredSubjects(List.of("化学", "生物"));
-        dto.setIncludeConstraintCodes(List.of("VISION"));
-        dto.setExcludeConstraintCodes(List.of("COLOR"));
         dto.setMinTuition(0);
         dto.setMaxTuition(5500);
-        when(constraintFilters.resolve(List.of("VISION"), List.of("COLOR")))
-                .thenReturn(new AdmissionConstraintFilters.Selection(List.of("视力要求"), List.of("色盲限报")));
         dto.setMaxSafetyLevel(new BigDecimal("0.8"));
         dto.setSort(AdmissionGroupSort.SAFETY_ASC);
         ArgumentCaptor<AdmissionGroupCriteria> criteria = ArgumentCaptor.forClass(AdmissionGroupCriteria.class);
@@ -463,8 +460,6 @@ class AdmissionQueryServiceImplTest {
         assertThat(criteria.getValue().getBatchAliases()).isEqualTo(BATCH_ALIASES);
         assertThat(criteria.getValue().getSort()).isEqualTo(AdmissionGroupSort.SAFETY_ASC);
         assertThat(criteria.getValue().getRequiredSubjects()).containsExactly("化学", "生物");
-        assertThat(criteria.getValue().getIncludeConstraintNames()).containsExactly("视力要求");
-        assertThat(criteria.getValue().getExcludeConstraintNames()).containsExactly("色盲限报");
         assertThat(criteria.getValue().getMinTuition()).isZero();
         assertThat(criteria.getValue().getMaxTuition()).isEqualTo(5500);
     }
@@ -518,8 +513,6 @@ class AdmissionQueryServiceImplTest {
     @Test
     void resolvesCategoryAndOnlyKnownSubjectsForEachReformModel() {
         ArgumentCaptor<AdmissionGroupCriteria> criteria = ArgumentCaptor.forClass(AdmissionGroupCriteria.class);
-        when(provinceReformService.getSubjectPool("浙江"))
-                .thenReturn(List.of("物理", "化学", "生物", "政治", "历史", "地理", "技术"));
 
         when(archiveResolver.resolve(any(), anyShort())).thenReturn(MemberGaokao.builder().gaokaoProvince("山西")
                 .gaokaoYear((short) 2026).score(534).reformModel("3+1+2").subjectType("历史").build());
@@ -536,11 +529,11 @@ class AdmissionQueryServiceImplTest {
                 .containsExactly(List.of("历史类", "不分文理"), List.of("不分文理"), List.of("文科", "不分文理"));
         assertThat(criteria.getAllValues()).extracting(AdmissionGroupCriteria::getUserSubjects)
                 .containsExactly("{历史}", "{化学}", "{历史,政治,地理,文科}");
-        // 浙江科目池含「技术」，供 SQL 校验组内选科要求的科目合法性
+        // 科目池统一 7 门含「技术」，全省份适用
         assertThat(criteria.getAllValues()).extracting(AdmissionGroupCriteria::getGroupSubjects)
-                .containsExactly("{物理,化学,生物,政治,历史,地理}",
+                .containsExactly("{物理,化学,生物,政治,历史,地理,技术}",
                         "{物理,化学,生物,政治,历史,地理,技术}",
-                        "{物理,化学,生物,政治,历史,地理}");
+                        "{物理,化学,生物,政治,历史,地理,技术}");
     }
 
     @Test
@@ -551,13 +544,13 @@ class AdmissionQueryServiceImplTest {
         majorDto.setSize(10);
         AdmissionGroup group = group(1, 2026);
         group.setSubjectType("物理类");
-        group.setSubjects(List.of("政治"));
-        group.setRequirementType("必选1");
         when(groupMapper.selectById(1)).thenReturn(group);
+        when(majorMapper.selectList(any())).thenReturn(List.of(
+                AdmissionMajorScore.builder().id(1).groupId(1).majorCode("A1")
+                        .subjects(List.of("政治")).requirementType("必选1").build()));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.pageMajors(majorDto))
                 .isInstanceOf(com.haifeng.common.exception.BusinessException.class);
-        verify(majorMapper, never()).selectList(any());
     }
 
     @Test
@@ -572,11 +565,10 @@ class AdmissionQueryServiceImplTest {
         AdmissionGroup group = group(1, 2026);
         group.setProvince("浙江");
         group.setSubjectType("不分文理");
-        group.setSubjects(List.of("化学", "技术"));
-        group.setRequirementType("必选2");
         when(groupMapper.selectById(1)).thenReturn(group);
         when(majorMapper.selectList(any())).thenReturn(List.of(
-                AdmissionMajorScore.builder().id(1).groupId(1).majorCode("A1").build()));
+                AdmissionMajorScore.builder().id(1).groupId(1).majorCode("A1")
+                        .subjects(List.of("化学", "技术")).requirementType("必选2").build()));
         when(constraintMatcher.matchConstraints(any(MemberGaokao.class))).thenReturn(List.of());
         when(safetyService.buildBatchContext(any(MemberGaokao.class), any())).thenReturn(null);
         when(safetyService.calculateMajorSafety(any(), any(), any(), any(), any(), any()))
@@ -586,19 +578,17 @@ class AdmissionQueryServiceImplTest {
     }
 
     @Test
-    void groupQueryPassesUnrestrictedAndExclusionsToTheSharedWhereClause() {
-        dto.setUnrestrictedSubjectsOnly(true);
-        dto.setExcludeConstraintCodes(List.of("COLOR"));
-        when(constraintFilters.resolve(null, List.of("COLOR")))
-                .thenReturn(new AdmissionConstraintFilters.Selection(List.of(), List.of("色盲限报")));
-        ArgumentCaptor<AdmissionGroupCriteria> criteria = ArgumentCaptor.forClass(AdmissionGroupCriteria.class);
+    void defaultSortFallsBackToSafetyAscendingForBothModes() {
+        ArgumentCaptor<AdmissionGroupCriteria> groupCriteria = ArgumentCaptor.forClass(AdmissionGroupCriteria.class);
+        ArgumentCaptor<AdmissionGroupCriteria> majorCriteria = ArgumentCaptor.forClass(AdmissionGroupCriteria.class);
 
-        assertThat(service.pageGroups(dto).getRecords()).isEmpty();
+        service.pageGroups(dto);
+        service.searchMajors(dto);
 
-        verify(groupMapper).selectCandidatesByCondition(criteria.capture());
-        assertThat(criteria.getValue().isUnrestrictedSubjectsOnly()).isTrue();
-        assertThat(criteria.getValue().getRequiredSubjects()).isEmpty();
-        assertThat(criteria.getValue().getExcludeConstraintNames()).containsExactly("色盲限报");
+        verify(groupMapper).selectCandidatesByCondition(groupCriteria.capture());
+        verify(majorSearchPager).page(majorCriteria.capture(), any(), any(), eq(1), eq(10));
+        assertThat(groupCriteria.getValue().getSort()).isEqualTo(AdmissionGroupSort.SAFETY_ASC);
+        assertThat(majorCriteria.getValue().getSort()).isEqualTo(AdmissionGroupSort.SAFETY_ASC);
     }
 
     @Test

@@ -30,10 +30,15 @@ public class GuestArchiveQueryDTO extends BasePageQueryDTO {
     @Max(value = 2100, message = "高考年份不合法")
     private Short gaokaoYear;
 
-    /** 高考总分（上限留到 1000，兼容海南等 900 分制省份） */
+    /** 高考文化总分（不含政策性照顾加分；上限留到 1000，兼容海南等 900 分制省份） */
     @Min(value = 0, message = "高考总分不能小于0")
     @Max(value = 1000, message = "高考总分不合法")
     private Integer score;
+
+    /** 政策性照顾加分（默认 0；线差按含加分总分口径） */
+    @Min(value = 0, message = "政策加分不能小于0")
+    @Max(value = 50, message = "政策加分不能大于50")
+    private Integer policyBonus;
 
     /** 位次 */
     @Min(value = 0, message = "位次不能小于0")
@@ -54,4 +59,10 @@ public class GuestArchiveQueryDTO extends BasePageQueryDTO {
     /** 批次省控线分数（用于计算「线上分差」） */
     @Min(value = 0, message = "省控线不能小于0")
     private Integer batchLineScore;
+
+    /**
+     * 教师代填场景：当前所选学生 ID。
+     * 传入后优先用该学生档案（后端按 teacherId 校验归属），教师本人档案不参与计算。
+     */
+    private Long studentId;
 }

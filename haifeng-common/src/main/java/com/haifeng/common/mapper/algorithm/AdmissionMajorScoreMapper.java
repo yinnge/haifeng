@@ -40,6 +40,8 @@ public interface AdmissionMajorScoreMapper extends BaseMapper<AdmissionMajorScor
             "major_code = #{majorCode}, major_name = #{majorName}, " +
             "education_level = #{educationLevel}, duration = #{duration}, " +
             "tuition = #{tuition}, description = #{description}, " +
+            "subjects = #{subjects,typeHandler=com.haifeng.common.config.StringListTypeHandler}, " +
+            "requirement_type = #{requirementType}, " +
             "history = #{history,typeHandler=com.haifeng.common.config.JsonbTypeHandler}, " +
             "constraints = #{constraints,typeHandler=com.haifeng.common.config.StringListTypeHandler}, " +
             "updated_at = NOW() " +
@@ -70,11 +72,13 @@ public interface AdmissionMajorScoreMapper extends BaseMapper<AdmissionMajorScor
             "<if test='params.majorCode != null and params.majorCode != \"\"'>AND major_code LIKE CONCAT('%', #{params.majorCode}, '%') </if>" +
             "<if test='params.majorName != null and params.majorName != \"\"'>AND major_name LIKE CONCAT('%', #{params.majorName}, '%') </if>" +
             "<if test='params.educationLevel != null and params.educationLevel != \"\"'>AND education_level = #{params.educationLevel} </if>" +
+            "<if test='params.requirementType != null and params.requirementType != \"\"'>AND requirement_type = #{params.requirementType} </if>" +
             "</where>" +
             "ORDER BY major_code ASC, id ASC" +
             "</script>")
     @Results({
             @Result(column = "constraints", property = "constraints", typeHandler = StringListTypeHandler.class),
+            @Result(column = "subjects", property = "subjects", typeHandler = StringListTypeHandler.class),
             @Result(column = "history", property = "history", typeHandler = JsonbTypeHandler.class)
     })
     IPage<AdmissionMajorScore> selectPageCustom(Page<?> page, @Param("params") Map<String, Object> params);
@@ -82,6 +86,7 @@ public interface AdmissionMajorScoreMapper extends BaseMapper<AdmissionMajorScor
     @Select("SELECT * FROM t_admission_major_score WHERE id = #{id}")
     @Results({
             @Result(column = "constraints", property = "constraints", typeHandler = StringListTypeHandler.class),
+            @Result(column = "subjects", property = "subjects", typeHandler = StringListTypeHandler.class),
             @Result(column = "history", property = "history", typeHandler = JsonbTypeHandler.class)
     })
     AdmissionMajorScore selectByIdCustom(@Param("id") Integer id);
@@ -162,6 +167,7 @@ public interface AdmissionMajorScoreMapper extends BaseMapper<AdmissionMajorScor
             "</script>")
     @Results({
             @Result(column = "constraints", property = "constraints", typeHandler = StringListTypeHandler.class),
+            @Result(column = "subjects", property = "subjects", typeHandler = StringListTypeHandler.class),
             @Result(column = "history", property = "history", typeHandler = JsonbTypeHandler.class)
     })
     List<AdmissionMajorScore> selectByGroupIdAndMajorCodes(

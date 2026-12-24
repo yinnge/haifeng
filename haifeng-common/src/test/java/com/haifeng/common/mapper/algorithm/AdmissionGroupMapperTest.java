@@ -30,8 +30,6 @@ class AdmissionGroupMapperTest {
                         new AdmissionGroupCriteria.Location("上海", List.of())))
                 .cityName("旧城市名")
                 .universityName("大学")
-                .groupName("工科")
-                .enrollmentCode("1001")
                 .tags(List.of("985", "211"))
                 .famousUnion(List.of("C9"))
                 .nature(List.of("公办"))
@@ -50,26 +48,26 @@ class AdmissionGroupMapperTest {
         assertThat(sql(count)).startsWith("SELECT COUNT(*) FROM")
                 .doesNotContain("enrollment_count", "ORDER BY", "LIMIT", "OFFSET");
         assertThat(sql(candidates)).startsWith("SELECT g.id, g.year, g.batch FROM")
-                .endsWith("ORDER BY g.enrollment_count DESC NULLS LAST, " + TIE_BREAKERS);
+                .endsWith("ORDER BY " + TIE_BREAKERS);
         assertThat(sql(page)).startsWith("SELECT g.* FROM")
-                .endsWith("ORDER BY g.enrollment_count DESC NULLS LAST, " + TIE_BREAKERS + " LIMIT ? OFFSET ?");
+                .endsWith("ORDER BY " + TIE_BREAKERS + " LIMIT ? OFFSET ?");
 
         assertThat(countBody).contains(
                 "LEFT JOIN t_universities u ON u.id = g.university_id AND u.status = 1",
                 "g.province = ? AND g.batch = ANY(?::text[]) AND g.year BETWEEN ? AND ? AND g.is_deleted = FALSE",
                 "g.university_name LIKE '%' || ? || '%'",
-                "g.group_name LIKE '%' || ? || '%'",
-                "g.enrollment_code LIKE '%' || ? || '%'",
                 "u.tags && ?", "u.famous_union && ?", "u.nature = ANY(?)", "u.education_level = ANY(?)",
                 "u.category = ANY(?)", "u.department = ANY(?)",
-                "WHEN g.subjects IN (ARRAY['文科'], ARRAY['理科']) THEN",
-                "AND ?::text[] @> g.subjects WHEN g.requirement_type = '不限' THEN TRUE",
-                "cardinality(g.subjects) = CASE g.requirement_type",
-                "g.subjects <@ ?::text[]",
+                "AND EXISTS ( SELECT 1 FROM t_admission_major_score sm WHERE sm.group_id = g.id AND sm.is_deleted = FALSE AND CASE",
+                "WHEN sm.subjects IN (ARRAY['文科'], ARRAY['理科']) THEN",
+                "AND ?::text[] @> sm.subjects WHEN sm.requirement_type = '不限' THEN TRUE",
+                "cardinality(sm.subjects) = CASE sm.requirement_type",
+                "sm.subjects <@ ?::text[]",
                 "COUNT(DISTINCT s.subject)",
-                "WHEN g.requirement_type IN ('2选1', '3选1') THEN g.subjects && ?::text[]",
-                "ELSE ?::text[] @> g.subjects END")
-                .doesNotContain("g.city_name", "旧城市名", "WHEN g.subjects IS NULL");
+                "WHEN sm.requirement_type IN ('2选1', '3选1') THEN sm.subjects && ?::text[]",
+                "ELSE ?::text[] @> sm.subjects END")
+                .doesNotContain("g.city_name", "旧城市名", "WHEN sm.subjects IS NULL",
+                        "g.group_name", "g.enrollment_code");
         assertThat(countBody).containsPattern(
                 "AND \\( *\\(u\\.province_name = \\? AND u\\.city_name = ANY\\(\\?\\) *\\)"
                         + " OR \\(u\\.province_name = \\? *\\) *\\)");
@@ -114,7 +112,23 @@ class AdmissionGroupMapperTest {
 
         String empty = sql(boundSql("countByCondition", criteriaBuilder().catalogMajorIds(List.of()).build()));
         assertThat(empty).startsWith("SELECT COUNT(*) FROM t_admission_group g")
-                .doesNotContain("selected_catalog_major", "t_admission_major_score");
+                .doesNotContain("selected_catalog_major");
+    }
+
+    @Test
+    void planTypesFilterUsesArrayBindingAcrossPageCandidatesAndCount() {
+        AdmissionGroupCriteria criteria = criteriaBuilder().planTypes(List.of("国家专项", "地方专项")).build();
+        for (String statement : List.of("countByCondition", "selectCandidatesByCondition", "selectPageByCondition")) {
+            BoundSql query = boundSql(statement, criteria);
+            assertThat(sql(query)).contains("g.plan_type = ANY(?)");
+            assertThat(query.getParameterMappings().stream()
+                    .filter(mapping -> mapping.getProperty().equals("criteria.planTypes"))
+                    .map(mapping -> mapping.getTypeHandler() instanceof StringListTypeHandler)
+                    .toList())
+                    .containsExactly(true);
+        }
+        assertThat(sql(boundSql("countByCondition", criteriaBuilder().build())))
+                .doesNotContain("g.plan_type");
     }
 
     @Test
@@ -139,19 +153,17 @@ class AdmissionGroupMapperTest {
     @Test
     void requiredSubjectsAndAllDetailPredicatesAreBoundOnTheSameRows() {
         AdmissionGroupCriteria criteria = criteriaBuilder().requiredSubjects(List.of("物理", "化学"))
-                .catalogMajorIds(List.of(101L)).includeConstraintNames(List.of("限制甲", "限制乙"))
-                .excludeConstraintNames(List.of("限制丙")).build();
+                .catalogMajorIds(List.of(101L)).build();
         for (String statement : List.of("countByCondition", "selectCandidatesByCondition", "selectPageByCondition")) {
             BoundSql query = boundSql(statement, criteria);
-            assertThat(sql(query)).contains("AND g.requirement_type IN ('必选1', '必选2', '必选3')",
-                    "AND g.subjects @> ?", "AND EXISTS ( SELECT 1 FROM t_admission_major_score m",
-                    "m.extra_major_names && ARRAY(SELECT any_name::text FROM selected_catalog_major)))"
-                            + " AND m.constraints && ? AND NOT COALESCE(m.constraints && ?, FALSE) )")
-                    .doesNotContain("限制甲", "限制乙", "限制丙");
+            assertThat(sql(query)).contains("AND sm.requirement_type IN ('必选1', '必选2', '必选3')",
+                    "AND sm.subjects @> ?", "AND EXISTS ( SELECT 1 FROM t_admission_major_score sm",
+                    "m.extra_major_names && ARRAY(SELECT any_name::text FROM selected_catalog_major))) )")
+                    .doesNotContain("m.constraints", "includeConstraint", "excludeConstraint");
             assertThat(query.getParameterMappings().stream()
                     .filter(mapping -> mapping.getTypeHandler() instanceof StringListTypeHandler)
                     .map(ParameterMapping::getProperty).toList())
-                    .containsExactly("criteria.requiredSubjects", "criteria.includeConstraintNames", "criteria.excludeConstraintNames");
+                    .containsExactly("criteria.requiredSubjects");
         }
     }
 
@@ -163,7 +175,7 @@ class AdmissionGroupMapperTest {
             BoundSql query = boundSql(method, criteria);
             String groupWhere = fromThroughWhere(sql(query));
             if (minTuition == null && maxTuition == null) {
-                assertThat(groupWhere).doesNotContain("t_admission_major_score", "m.tuition");
+                assertThat(groupWhere).doesNotContain("m.tuition");
             } else {
                 assertThat(groupWhere).contains("AND EXISTS ( SELECT 1 FROM t_admission_major_score m"
                         + " WHERE m.group_id = g.id AND m.is_deleted = FALSE", "m.tuition IS NOT NULL");
@@ -186,15 +198,14 @@ class AdmissionGroupMapperTest {
     }
 
     @Test
-    void unrestrictedSubjectsAndExclusionsDoNotNeedCatalogSelection() {
-        AdmissionGroupCriteria criteria = criteriaBuilder().unrestrictedSubjectsOnly(true)
-                .excludeConstraintNames(List.of("限制甲")).build();
+    void subjectMatchingDoesNotExposeRetiredUnrestrictedOrConstraintFilters() {
+        AdmissionGroupCriteria criteria = criteriaBuilder().build();
         BoundSql query = boundSql("countByCondition", criteria);
-        assertThat(sql(query)).contains("WHEN g.subjects IN (ARRAY['文科'], ARRAY['理科']) THEN",
-                "WHEN g.requirement_type = '不限' THEN TRUE ELSE FALSE END",
-                "AND EXISTS ( SELECT 1 FROM t_admission_major_score m",
-                "AND NOT COALESCE(m.constraints && ?, FALSE)")
-                .doesNotContain("cardinality", "selected_catalog_major");
+        assertThat(sql(query)).contains("WHEN sm.subjects IN (ARRAY['文科'], ARRAY['理科']) THEN",
+                "WHEN sm.requirement_type = '不限' THEN TRUE",
+                "cardinality(sm.subjects)")
+                .doesNotContain("m.constraints", "EXISTS ( SELECT 1 FROM t_admission_major_score m",
+                        "selected_catalog_major");
     }
 
     @Test

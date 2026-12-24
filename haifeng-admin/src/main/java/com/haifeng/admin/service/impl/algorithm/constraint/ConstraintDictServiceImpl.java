@@ -32,13 +32,22 @@ public class ConstraintDictServiceImpl implements ConstraintDictService {
     private static final Set<String> VALID_CHECK_FIELDS = Set.of(
             "gender",
             "subject_type",
-            "score_chinese", "score_math", "score_english",
+            "score_chinese", "score_math", "score_foreign_language",
             "score_physics", "score_chemistry", "score_biology", "score_politics", "score_history", "score_geography",
             "score_technology",
-            "is_color_blind", "is_color_weak", "vision_left", "vision_right", "has_smell_disorder",
+            "vision_type", "is_color_blind", "is_color_weak", "is_single_color_recognizable",
+            "vision_left", "vision_right", "has_smell_disorder", "hearing", "infectious_disease",
             "height_cm", "weight_kg", "is_left_handed", "has_tattoo", "has_scar", "has_stutter",
-            "is_fresh_graduate", "political_status", "household_type", "is_poverty_county",
-            "foreign_language"
+            "fitness_50m", "fitness_long_jump", "fitness_1000m", "fitness_pullup",
+            "is_fresh_graduate", "ethnicity", "birth_date", "marital_status", "oral_exam_level",
+            "political_status", "household_type", "is_poverty_county",
+            "household_county_code", "school_county_code", "local_study_years",
+            "guardian_household_same", "special_plan_signup_status",
+            "foreign_language",
+            "gaokao_year", "gaokao_province", "score", "policy_bonus", "rank", "rank_source", "reform_model",
+            "batch", "batch_data_year", "batch_line_score", "score_above_line",
+            "political_review_status", "tuition_affordability",
+            "intended_major", "target_city", "budget_total", "accept_abroad"
     );
 
     @Override

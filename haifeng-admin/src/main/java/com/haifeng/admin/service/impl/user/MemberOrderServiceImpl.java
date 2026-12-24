@@ -26,6 +26,7 @@ import com.haifeng.common.mapper.user.MemberOrderMapper;
 import com.haifeng.common.mapper.user.ReferralCommissionMapper;
 import com.haifeng.common.response.ResultCode;
 import com.haifeng.common.security.AuthUser;
+import com.haifeng.common.service.ai.AiQuotaService;
 import com.haifeng.common.util.CryptoUtil;
 import com.haifeng.common.util.DesensitizeUtil;
 import com.haifeng.common.util.JwtUtil;
@@ -58,6 +59,7 @@ public class MemberOrderServiceImpl implements MemberOrderService {
     private final SecurityProperties securityProperties;
     private final StringRedisTemplate redisTemplate;
     private final JwtUtil jwtUtil;
+    private final AiQuotaService quotaService;
 
     // ==================== 查询方法 ====================
 
@@ -279,8 +281,12 @@ public class MemberOrderServiceImpl implements MemberOrderService {
 
         // 会员类型变更属权限授予，不 bump tokenVersion（避免生产 Redis 版本号使旧 token 失效）。VIP 实时性由 AuthAspect.checkVip 回退 DB 查询保证。
 
+        // 3.1 支付成功：按 api_number 发放 PDF 导出次数（开通/续费均发放，不按日重置，累积可用）
+        int grantedQuota = quotaService.grant(member.getId());
+
         // 4. 更新订单 status = COMPLETED
         order.setStatus(OrderStatus.COMPLETED);
+        order.setGrantedPdfQuota(grantedQuota);
         order.setUpdatedAt(now);
         int orderAffected = memberOrderMapper.updateById(order);
         if (orderAffected == 0) {
@@ -301,10 +307,11 @@ public class MemberOrderServiceImpl implements MemberOrderService {
                 ? NotificationType.MEMBER_ACTIVATION_SUCCESS
                 : NotificationType.MEMBER_RENEWED;
         String title = order.getOrderType() == OrderType.NEW ? "会员开通成功" : "会员续费成功";
-        String content = String.format("您的%s会员已%s，有效期至%s",
+        String content = String.format("您的%s会员已%s，有效期至%s，本次获赠%d次PDF报告导出机会",
                 order.getAfterType().getDesc(),
                 order.getOrderType() == OrderType.NEW ? "开通" : "续费",
-                order.getAfterExpireAt().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+                order.getAfterExpireAt().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
+                grantedQuota);
         notificationService.sendNotification(member.getId(), notificationType, title, content, order.getId());
 
         log.info("确认订单支付成功: orderId={}, memberId={}", id, member.getId());
@@ -362,6 +369,9 @@ public class MemberOrderServiceImpl implements MemberOrderService {
         }
 
         // 撤销会员类型变更同样不 bump tokenVersion（VIP 实时性由 AuthAspect.checkVip 回退 DB 查询保证）。
+
+        // 3.1 回收该订单发放的 PDF 导出次数（仅回收仍剩余部分，不产生负数）
+        quotaService.reclaim(member.getId(), order.getGrantedPdfQuota() != null ? order.getGrantedPdfQuota() : 0);
 
         // 4. 更新订单 status = REVOKED，追加 remark
         String finalRemark = order.getRemark();

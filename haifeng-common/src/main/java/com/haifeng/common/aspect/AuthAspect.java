@@ -4,6 +4,7 @@ import com.haifeng.common.annotation.RequireAdminModule;
 import com.haifeng.common.annotation.RequireLogin;
 import com.haifeng.common.annotation.RequireTeacher;
 import com.haifeng.common.annotation.RequireVip;
+import com.haifeng.common.annotation.RequireVipOrTeacher;
 import com.haifeng.common.entity.user.Member;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.permission.SysAdminMapper;
@@ -89,6 +90,36 @@ public class AuthAspect {
         }
 
         log.warn("用户非VIP，拒绝访问: userId={}, memberType={}",
+                currentUser.getUserId(), currentUser.getMemberType());
+        throw new BusinessException(ResultCode.VIP_REQUIRED);
+    }
+
+    /**
+     * 检查 VIP 或老师身份（PDF 报告导出场景：付费 VIP 与获授老师身份均可使用获赠次数）
+     */
+    @Before("@annotation(requireVipOrTeacher) || @within(requireVipOrTeacher)")
+    public void checkVipOrTeacher(JoinPoint joinPoint, RequireVipOrTeacher requireVipOrTeacher) {
+        AuthUser currentUser = SecurityUtil.getCurrentUser();
+        if (currentUser == null) {
+            log.warn("用户未登录，拒绝访问: {}", joinPoint.getSignature().toShortString());
+            throw new BusinessException(ResultCode.UNAUTHORIZED);
+        }
+
+        // 快速路径：token 已声明 VIP 或老师身份
+        if (currentUser.isVip() || currentUser.isTeacher()) {
+            return;
+        }
+
+        // 实时校验：会员升级/老师授予不 bump tokenVersion，回退 DB 保证实时生效
+        if (currentUser.isMember() && currentUser.getUserId() != null) {
+            Member member = memberMapper.selectById(currentUser.getUserId());
+            if (member != null && !member.getDeleted()
+                    && (member.isVipActive() || Boolean.TRUE.equals(member.getTeacher()))) {
+                return;
+            }
+        }
+
+        log.warn("用户非VIP且非老师，拒绝访问: userId={}, memberType={}",
                 currentUser.getUserId(), currentUser.getMemberType());
         throw new BusinessException(ResultCode.VIP_REQUIRED);
     }
