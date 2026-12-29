@@ -46,6 +46,9 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
         if (StringUtils.hasText(dto.getMajorName())) {
             params.put("majorName", dto.getMajorName());
         }
+        if (StringUtils.hasText(dto.getUniversityName())) {
+            params.put("universityName", dto.getUniversityName().trim());
+        }
         if (StringUtils.hasText(dto.getEducationLevel())) {
             params.put("educationLevel", dto.getEducationLevel());
         }
@@ -298,6 +301,7 @@ public class AdmissionMajorScoreServiceImpl implements AdmissionMajorScoreServic
         AdmissionMajorScoreListVO vo = new AdmissionMajorScoreListVO();
         vo.setId(entity.getId());
         vo.setGroupId(entity.getGroupId());
+        vo.setUniversityName(entity.getUniversityName());
         vo.setMajorCode(entity.getMajorCode());
         vo.setMajorName(entity.getMajorName());
         vo.setEducationLevel(entity.getEducationLevel());

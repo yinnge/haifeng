@@ -23,6 +23,10 @@ public class AdmissionMajorScore {
 
     private Integer groupId;
 
+    /** 所属专业组的大学名（仅查询联表带出，不持久化）。 */
+    @TableField(exist = false)
+    private String universityName;
+
     private Long majorId;
 
     private String majorCode;
