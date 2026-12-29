@@ -63,23 +63,34 @@ public interface AdmissionMajorScoreMapper extends BaseMapper<AdmissionMajorScor
 
     /**
      * 分页查询（含已禁用）。
+     * <p>
+     * 关键词类条件（专业代码 / 专业名称 / 所属大学名称）互为 OR，与精确筛选条件为 AND 关系。
      */
     @Select("<script>" +
-            "SELECT * FROM t_admission_major_score " +
+            "SELECT s.*, g.university_name AS university_name " +
+            "FROM t_admission_major_score s " +
+            "LEFT JOIN t_admission_group g ON s.group_id = g.id AND g.is_deleted = FALSE " +
             "<where>" +
-            "<if test='params.isDeleted != null'>AND is_deleted = #{params.isDeleted} </if>" +
-            "<if test='params.groupId != null'>AND group_id = #{params.groupId} </if>" +
-            "<if test='params.majorCode != null and params.majorCode != \"\"'>AND major_code LIKE CONCAT('%', #{params.majorCode}, '%') </if>" +
-            "<if test='params.majorName != null and params.majorName != \"\"'>AND major_name LIKE CONCAT('%', #{params.majorName}, '%') </if>" +
-            "<if test='params.educationLevel != null and params.educationLevel != \"\"'>AND education_level = #{params.educationLevel} </if>" +
-            "<if test='params.requirementType != null and params.requirementType != \"\"'>AND requirement_type = #{params.requirementType} </if>" +
+            "<if test='params.isDeleted != null'>AND s.is_deleted = #{params.isDeleted} </if>" +
+            "<if test='params.groupId != null'>AND s.group_id = #{params.groupId} </if>" +
+            "<if test='params.educationLevel != null and params.educationLevel != \"\"'>AND s.education_level = #{params.educationLevel} </if>" +
+            "<if test='params.requirementType != null and params.requirementType != \"\"'>AND s.requirement_type = #{params.requirementType} </if>" +
+            "<if test='(params.majorCode != null and params.majorCode != \"\") or (params.majorName != null and params.majorName != \"\") or (params.universityName != null and params.universityName != \"\")'>" +
+            "AND (" +
+            "<if test='params.majorCode != null and params.majorCode != \"\"'>s.major_code LIKE CONCAT('%', #{params.majorCode}, '%') OR </if>" +
+            "<if test='params.majorName != null and params.majorName != \"\"'>s.major_name LIKE CONCAT('%', #{params.majorName}, '%') OR </if>" +
+            "<if test='params.universityName != null and params.universityName != \"\"'>g.university_name LIKE CONCAT('%', #{params.universityName}, '%') OR </if>" +
+            "1 = 0" +
+            ")" +
+            "</if>" +
             "</where>" +
-            "ORDER BY major_code ASC, id ASC" +
+            "ORDER BY s.major_code ASC, s.id ASC" +
             "</script>")
     @Results({
             @Result(column = "constraints", property = "constraints", typeHandler = StringListTypeHandler.class),
             @Result(column = "subjects", property = "subjects", typeHandler = StringListTypeHandler.class),
-            @Result(column = "history", property = "history", typeHandler = JsonbTypeHandler.class)
+            @Result(column = "history", property = "history", typeHandler = JsonbTypeHandler.class),
+            @Result(column = "university_name", property = "universityName")
     })
     IPage<AdmissionMajorScore> selectPageCustom(Page<?> page, @Param("params") Map<String, Object> params);
 

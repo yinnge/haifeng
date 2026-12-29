@@ -7,6 +7,7 @@ import java.util.List;
 public class AdmissionMajorScoreListVO {
     private Integer id;
     private Integer groupId;
+    private String universityName;
     private String majorCode;
     private String majorName;
     private String educationLevel;

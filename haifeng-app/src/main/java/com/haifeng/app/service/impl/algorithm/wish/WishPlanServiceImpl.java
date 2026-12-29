@@ -417,6 +417,7 @@ public class WishPlanServiceImpl implements WishPlanService {
         List<WishPlan> plans = wishPlanMapper.selectList(
                 new LambdaQueryWrapper<WishPlan>()
                         .eq(WishPlan::getMemberId, memberId)
+                        .isNull(WishPlan::getStudentId)
                         .orderByDesc(WishPlan::getCreatedAt));
         return plans.stream().map(this::toPlanListVO).collect(Collectors.toList());
     }
@@ -1089,7 +1090,9 @@ public class WishPlanServiceImpl implements WishPlanService {
                     new LambdaQueryWrapper<WishPlan>().eq(WishPlan::getStudentId, studentId));
         } else {
             count = wishPlanMapper.selectCount(
-                    new LambdaQueryWrapper<WishPlan>().eq(WishPlan::getMemberId, memberId));
+                    new LambdaQueryWrapper<WishPlan>()
+                            .eq(WishPlan::getMemberId, memberId)
+                            .isNull(WishPlan::getStudentId));
         }
         int maxPlans = getMaxPlans();
         if (count >= maxPlans) {

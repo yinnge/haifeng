@@ -1,7 +1,9 @@
 package com.haifeng.admin.service.impl.algorithm.admission;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.haifeng.admin.dto.algorithm.admission.AdmissionMajorScoreAddDTO;
+import com.haifeng.admin.dto.algorithm.admission.AdmissionMajorScoreQueryDTO;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
@@ -18,10 +20,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -143,6 +147,21 @@ class AdmissionMajorScoreServiceImplTest {
 
         verify(admissionMajorScoreMapper).updateByIdCustom(entityCaptor.capture());
         assertThat(entityCaptor.getValue().getTuition()).isEqualTo(result);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void pagePassesTrimmedUniversityNameToMapperParams() {
+        AdmissionMajorScoreQueryDTO dto = new AdmissionMajorScoreQueryDTO();
+        dto.setUniversityName("  清华大学  ");
+        when(admissionMajorScoreMapper.selectPageCustom(any(Page.class), anyMap()))
+                .thenReturn(new Page<>(1, 10));
+
+        admissionMajorScoreService.page(dto);
+
+        ArgumentCaptor<Map> captor = ArgumentCaptor.forClass(Map.class);
+        verify(admissionMajorScoreMapper).selectPageCustom(any(Page.class), captor.capture());
+        assertThat(captor.getValue()).containsEntry("universityName", "清华大学");
     }
 
     private AdmissionMajorScoreAddDTO addDTO() {
