@@ -71,6 +71,42 @@ public final class SubjectCategoryUtil {
         return reformModel == null ? UNIFIED : null;
     }
 
+    /**
+     * 将科类归一到指定年份的改革模式口径。
+     * <ul>
+     *   <li>3+1+2：理科/物理 → 物理类，文科/历史 → 历史类；</li>
+     *   <li>3+3：一律不分文理；</li>
+     *   <li>传统文理或未配置：物理类/物理 → 理科，历史类/历史 → 文科；</li>
+     *   <li>无法识别的值原样返回，由上游枚举校验负责拦截。</li>
+     * </ul>
+     */
+    public static String normalizeToReformModel(String category, String reformModel) {
+        if (category == null) {
+            return null;
+        }
+        String trimmed = category.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (ReformModelEnum.THREE_PLUS_THREE.getValue().equals(reformModel)) {
+            return UNIFIED;
+        }
+        if (ReformModelEnum.THREE_PLUS_ONE_PLUS_TWO.getValue().equals(reformModel)) {
+            return switch (trimmed) {
+                case SCIENCE, PHYSICS, "物理" -> PHYSICS;
+                case ARTS, HISTORY, "历史" -> HISTORY;
+                case UNIFIED -> UNIFIED;
+                default -> trimmed;
+            };
+        }
+        return switch (trimmed) {
+            case PHYSICS, SCIENCE, "物理" -> SCIENCE;
+            case HISTORY, ARTS, "历史" -> ARTS;
+            case UNIFIED -> UNIFIED;
+            default -> trimmed;
+        };
+    }
+
     /** 某改革模式下专业组允许填写的科类（admin 导入校验用）。 */
     public static Set<String> allowedFor(String reformModel) {
         if (ReformModelEnum.THREE_PLUS_ONE_PLUS_TWO.getValue().equals(reformModel)) {

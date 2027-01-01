@@ -21,6 +21,7 @@ import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
 import com.haifeng.common.entity.algorithm.PlanTypeDict;
 import com.haifeng.common.entity.major.Major;
 import com.haifeng.common.entity.university.University;
+import com.haifeng.common.enums.ReformModelEnum;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
@@ -518,6 +519,17 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             if (categoryError != null) {
                 errors.add("第" + rowNum + "行: " + categoryError);
             }
+            // 导入按分数年份校验原始科类，写入专业组时归一到统一年份的改革模式口径，
+            // 避免 2024 传统文理数据挂在统一年份 2026 的物理类/历史类专业组下却在 C 端不可见。
+            String groupSubjectType = subjectType;
+            if (categoryError == null && provinceYearValid) {
+                groupSubjectType = SubjectCategoryUtil.normalizeToReformModel(
+                        subjectType, targetReformModel(ctx, province));
+                if (groupSubjectType == null) {
+                    groupSubjectType = subjectType;
+                }
+            }
+            ctx.groupSubjectTypeByRow.put(dto, groupSubjectType);
 
             // ---- 选科要求（明细级：统一 7 门科目池含技术 + 类型与科目数一致性，全省份同口径）----
             String subjectError = AdmissionSubjectRequirementValidator.validateForImport(
@@ -603,7 +615,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
             // ---- 与数据库已有专业代码冲突检查（关键：保证要么全成功要么全失败）----
             // 导入分组键不含分数年份：统一组年份来自本次操作的快照，真实年份记在明细 history[].year。
             // 科类必须进业务键：同一院校物理类/历史类可能用相同组代码，不含科类会被合并成一组。
-            String groupKey = buildGroupKey(uniName, province, batch, subjectType, groupCode);
+            String groupKey = buildGroupKey(uniName, province, batch, groupSubjectType, groupCode);
 
             // 同一业务键（同一专业组）的多行招生类型必须一致
             String firstPlanType = groupPlanTypes.putIfAbsent(groupKey, planType);
@@ -620,7 +632,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                                 .eq(AdmissionGroup::getYear, ctx.configSnapshot.unifiedYear())
                                 .eq(AdmissionGroup::getProvince, province)
                                 .eq(AdmissionGroup::getBatch, batch)
-                                .eq(AdmissionGroup::getSubjectType, subjectType)
+                                .eq(AdmissionGroup::getSubjectType, groupSubjectType)
                                 .eq(AdmissionGroup::getGroupCode, groupCode)
                                 .eq(AdmissionGroup::getIsDeleted, false));
                 existingGroupCache.put(groupKey, existingGroup);
@@ -672,6 +684,10 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         Map<AdmissionImportDTO, Integer> rowNumMap = new HashMap<>();
         /** 行 -> 二级专业合法名列表（幻觉名已丢弃）。DTO 作 key，校验阶段不得改其字段。 */
         Map<AdmissionImportDTO, List<String>> extraMajorNamesCache = new HashMap<>();
+        /** 省份 -> 统一年份对应的改革模式（校验阶段按省缓存，避免逐行查询）。 */
+        final Map<String, String> targetReformModels = new HashMap<>();
+        /** 行 -> 归一后的专业组科类（DTO 字段保持 Excel 原值作 key，不修改）。 */
+        final Map<AdmissionImportDTO, String> groupSubjectTypeByRow = new HashMap<>();
         /** 仅补计划的行 -> 校验时匹配的明细 ID。 */
         final Map<AdmissionImportDTO, Integer> enrollmentBackfills = new HashMap<>();
 
@@ -697,7 +713,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
         Map<String, List<AdmissionImportDTO>> groupedData = new LinkedHashMap<>();
         for (AdmissionImportDTO dto : ctx.dataList) {
             String groupKey = buildGroupKey(dto.getUniversityName().trim(), dto.getProvince().trim(),
-                    dto.getBatch().trim(), dto.getSubjectType().trim(), dto.getGroupCode().trim());
+                    dto.getBatch().trim(), groupSubjectType(ctx, dto), dto.getGroupCode().trim());
             groupedData.computeIfAbsent(groupKey, k -> new ArrayList<>()).add(dto);
         }
 
@@ -721,7 +737,7 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                     .year(ctx.configSnapshot.unifiedYear())
                     .province(firstRow.getProvince().trim())
                     .batch(firstRow.getBatch().trim())
-                    .subjectType(firstRow.getSubjectType().trim())
+                    .subjectType(groupSubjectType(ctx, firstRow))
                     .enrollmentCode(firstRow.getEnrollmentCode())
                     .groupCode(firstRow.getGroupCode().trim())
                         .groupName(StringUtils.hasText(firstRow.getGroupName()) ? firstRow.getGroupName().trim() : firstRow.getGroupCode().trim())
@@ -779,10 +795,13 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
 
                     List<String> constraintsList = parseList(row.getConstraintsStr());
                     AdmissionSubjectRequirementValidator.Validated rowRequirement =
-                            AdmissionSubjectRequirementValidator.validate(
-                                    row.getRequirementType(), parseList(row.getSubjectsStr()));
+                            normalizeSelectionRequirement(ctx, row,
+                                    AdmissionSubjectRequirementValidator.validate(
+                                            row.getRequirementType(), parseList(row.getSubjectsStr())));
                     Map<String, Object> historyEntry = new LinkedHashMap<>();
                     historyEntry.put("year", row.getScoreYear().intValue());
+                    // 留痕原始科类：Excel 可能是旧高考的文科/理科，专业组科类已归一到统一年份口径
+                    historyEntry.put("subjectType", row.getSubjectType().trim());
                     historyEntry.put("admissionCount", row.getAdmissionCount());
                     if (row.getEnrollmentCount() != null) {
                         historyEntry.put("enrollmentCount", row.getEnrollmentCount());
@@ -834,6 +853,14 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
                         // constraints 是 TEXT[] 数组，空集合陷阱防护：DB 为 null/空数组且导入有值才补
                         if (!isBlankList(constraintsList) && isBlankList(existingMajor.getConstraints())) {
                             existingMajor.setConstraints(constraintsList);
+                            majorChanged = true;
+                        }
+                        // 新高考专业组下旧的文科/理科标记只是传统科类标记，不是选科要求；
+                        // 不清掉会继续被 APP_GROUP_SUBJECT_MATCH 的旧分支拦截。
+                        if (!isTraditionalReformModel(targetReformModel(ctx, row.getProvince().trim()))
+                                && isLegacyCategoryMarker(existingMajor.getSubjects())) {
+                            existingMajor.setSubjects(List.of());
+                            existingMajor.setRequirementType("不限");
                             majorChanged = true;
                         }
                         // 选科要求补空不覆盖：DB 的「不限」/空数组视为未设置，仅原为空且导入有值时补齐；
@@ -1026,6 +1053,50 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
     private static String buildGroupKey(String universityName, String province, String batch,
                                         String subjectType, String groupCode) {
         return String.join("_", universityName, province, batch, subjectType, groupCode);
+    }
+
+    /** 统一年份下某省的改革模式，按省缓存避免逐行查字典。 */
+    private String targetReformModel(ImportValidationContext ctx, String province) {
+        return ctx.targetReformModels.computeIfAbsent(province,
+                p -> provinceReformService.getReformModel(p, ctx.configSnapshot.unifiedYear()));
+    }
+
+    /** 某导入行归一后的专业组科类（DTO 本身保持 Excel 原始值）。 */
+    private static String groupSubjectType(ImportValidationContext ctx, AdmissionImportDTO row) {
+        String normalized = ctx.groupSubjectTypeByRow.get(row);
+        return StringUtils.hasText(normalized) ? normalized : row.getSubjectType().trim();
+    }
+
+    private static boolean isTraditionalReformModel(String reformModel) {
+        return !ReformModelEnum.THREE_PLUS_ONE_PLUS_TWO.getValue().equals(reformModel)
+                && !ReformModelEnum.THREE_PLUS_THREE.getValue().equals(reformModel);
+    }
+
+    /** 旧高考遗留在明细上的单值「文科」/「理科」标记，不是真正的选科要求。 */
+    private static boolean isLegacyCategoryMarker(List<String> subjects) {
+        if (subjects == null || subjects.size() != 1) {
+            return false;
+        }
+        String subject = subjects.get(0);
+        if (subject == null) {
+            return false;
+        }
+        String trimmed = subject.trim();
+        return SubjectCategoryUtil.ARTS.equals(trimmed) || SubjectCategoryUtil.SCIENCE.equals(trimmed);
+    }
+
+    /** 非传统文理目标下，把旧文理科标记归一到「不限」，避免 C 端选科匹配继续按旧科类拦截。 */
+    private AdmissionSubjectRequirementValidator.Validated normalizeSelectionRequirement(
+            ImportValidationContext ctx,
+            AdmissionImportDTO row,
+            AdmissionSubjectRequirementValidator.Validated requirement) {
+        if (isTraditionalReformModel(targetReformModel(ctx, row.getProvince().trim()))) {
+            return requirement;
+        }
+        if (isLegacyCategoryMarker(requirement.subjects())) {
+            return new AdmissionSubjectRequirementValidator.Validated("不限", List.of());
+        }
+        return requirement;
     }
 
     /**

@@ -124,6 +124,31 @@ class ScoreBasedCalculatorTest {
     }
 
     @Test
+    @DisplayName("历史年份批次线按该年改革模式归一科类：2026 历史类考生查 2024 河南数据用文科线")
+    void historicalYearBatchLineUsesThatYearsReformModelCategory() {
+        when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
+        when(provinceReformService.getReformModel("河南", (short) 2024)).thenReturn("传统文理");
+        when(provinceReformService.getReformModel("河南", (short) 2025)).thenReturn("3+1+2");
+        MemberGaokao archive = MemberGaokao.builder()
+                .gaokaoYear(USER_YEAR)
+                .gaokaoProvince("河南")
+                .subjectType("历史")
+                .score(600)
+                .batchLineScore(500)
+                .rank(20000)
+                .build();
+        List<AdmissionGroup> history = List.of(
+                AdmissionGroup.builder().year((short) 2024).minScore(540).minRank(20000).build(),
+                AdmissionGroup.builder().year((short) 2025).minScore(550).minRank(19000).build());
+
+        BaseScoreResult result = calculator.calculate(archive, history, null, null, BATCH);
+
+        assertThat(result.isInsufficient()).isFalse();
+        verify(batchLineResolver).resolve("河南", "文科", BATCH, 2024);
+        verify(batchLineResolver).resolve("河南", "历史类", BATCH, 2025);
+    }
+
+    @Test
     @DisplayName("历史记录全是空壳：判为数据不足，不给具体系数")
     void allEmptyHistoryIsInsufficient() {
         when(gaokaoConfigCache.get()).thenReturn(config("0.950"));
