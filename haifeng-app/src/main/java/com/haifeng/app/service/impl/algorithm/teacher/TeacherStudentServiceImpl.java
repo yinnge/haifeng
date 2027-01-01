@@ -41,7 +41,8 @@ import java.util.stream.Collectors;
 
 /**
  * 教师学生管理服务实现
- * <p>档案校验规则（科目/分数/枚举/省份与选科锁定）与 {@code GaokaoArchiveServiceImpl} 保持一致。
+ * <p>档案校验规则（科目/分数/枚举）与 {@code GaokaoArchiveServiceImpl} 保持一致；
+ * 但教师代填场景放宽省份/年份/选科/批次的锁定，允许按每个学生实际情况自由填写与修改。
  */
 @Slf4j
 @Service
@@ -73,14 +74,17 @@ public class TeacherStudentServiceImpl implements TeacherStudentService {
     @Transactional(rollbackFor = Exception.class)
     public Long createStudent(TeacherStudentAddDTO dto) {
         Long teacherId = SecurityUtil.getCurrentMemberId();
-        short unifiedYear = admissionGroupConfigService.get().unifiedYear();
+        // 教师代填：年份取学生档案年份，未传才回退统一年份（普通用户仍强制统一年份）
+        short year = dto.getGaokaoYear() != null
+                ? dto.getGaokaoYear()
+                : admissionGroupConfigService.get().unifiedYear();
 
-        String reformModel = provinceReformService.getReformModel(dto.getGaokaoProvince(), unifiedYear);
+        String reformModel = provinceReformService.getReformModel(dto.getGaokaoProvince(), year);
         validateSubjects(dto, reformModel, dto.getGaokaoProvince());
         validateScores(dto, dto.getGaokaoProvince());
         validateEnums(dto);
 
-        TeacherStudent entity = convertToEntity(dto, unifiedYear);
+        TeacherStudent entity = convertToEntity(dto, year);
         entity.setId(SnowflakeIdGenerator.nextId());
         entity.setTeacherId(teacherId);
         entity.setName(dto.getName());
@@ -147,25 +151,20 @@ public class TeacherStudentServiceImpl implements TeacherStudentService {
         TeacherStudent existing = getOwnedStudent(studentId);
         short unifiedYear = admissionGroupConfigService.get().unifiedYear();
 
-        // 省份锁定：一经创建不可改
-        if (StringUtils.hasText(dto.getGaokaoProvince())
-                && !dto.getGaokaoProvince().equals(existing.getGaokaoProvince())) {
-            throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "高考省份保存后不可修改");
-        }
-        // 选科锁定：确认后不可改
-        if (StringUtils.hasText(existing.getSubjectType())
-                && (!java.util.Objects.equals(existing.getSubjectType(), dto.getSubjectType())
-                || !java.util.Objects.equals(existing.getSecondSubjectType(), dto.getSecondSubjectType())
-                || !java.util.Objects.equals(existing.getThirdSubjectType(), dto.getThirdSubjectType()))) {
-            throw new BusinessException(ResultCode.BAD_REQUEST.getCode(), "选科已确认，保存后不可更改");
-        }
+        // 教师代填放宽省份/年份/选科/批次：允许按学生实际情况修改，仅校验新口径合法性
+        String province = StringUtils.hasText(dto.getGaokaoProvince())
+                ? dto.getGaokaoProvince()
+                : existing.getGaokaoProvince();
+        short year = dto.getGaokaoYear() != null
+                ? dto.getGaokaoYear()
+                : (existing.getGaokaoYear() != null ? existing.getGaokaoYear() : unifiedYear);
 
-        String reformModel = provinceReformService.getReformModel(existing.getGaokaoProvince(), unifiedYear);
-        validateSubjects(dto, reformModel, existing.getGaokaoProvince());
-        validateScores(dto, existing.getGaokaoProvince());
+        String reformModel = provinceReformService.getReformModel(province, year);
+        validateSubjects(dto, reformModel, province);
+        validateScores(dto, province);
         validateEnums(dto);
 
-        updateExistingFromDto(existing, dto, reformModel, unifiedYear);
+        updateExistingFromDto(existing, dto, reformModel, province, year);
         if (StringUtils.hasText(dto.getName())) {
             existing.setName(dto.getName().trim());
         }
@@ -314,9 +313,9 @@ public class TeacherStudentServiceImpl implements TeacherStudentService {
 
     // ==================== 转换 ====================
 
-    private TeacherStudent convertToEntity(GaokaoArchiveSaveDTO dto, short unifiedYear) {
+    private TeacherStudent convertToEntity(GaokaoArchiveSaveDTO dto, short gaokaoYear) {
         return TeacherStudent.builder()
-                .gaokaoYear(unifiedYear)
+                .gaokaoYear(gaokaoYear)
                 .gaokaoProvince(dto.getGaokaoProvince())
                 .score(dto.getScore())
                 .policyBonus(dto.getPolicyBonus())
@@ -395,8 +394,9 @@ public class TeacherStudentServiceImpl implements TeacherStudentService {
     }
 
     private void updateExistingFromDto(TeacherStudent existing, GaokaoArchiveSaveDTO dto, String reformModel,
-                                       short unifiedYear) {
-        existing.setGaokaoYear(unifiedYear);
+                                       String province, short gaokaoYear) {
+        existing.setGaokaoProvince(province);
+        existing.setGaokaoYear(gaokaoYear);
         existing.setScore(dto.getScore());
         existing.setPolicyBonus(dto.getPolicyBonus());
         existing.setRank(dto.getRank());

@@ -57,7 +57,10 @@ public class GuestArchiveResolver {
             BeanUtils.copyProperties(student, fromStudent);
             fromStudent.setId(null);
             fromStudent.setMemberId(memberId);
-            fromStudent.setGaokaoYear(unifiedYear);
+            // 教师代填保留学生自身年份，不强制覆盖为统一年份；无年份才回退
+            if (fromStudent.getGaokaoYear() == null) {
+                fromStudent.setGaokaoYear(unifiedYear);
+            }
             return fromStudent;
         }
 
