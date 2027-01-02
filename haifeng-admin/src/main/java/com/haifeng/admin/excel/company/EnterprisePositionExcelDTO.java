@@ -27,6 +27,9 @@ public class EnterprisePositionExcelDTO {
     @ExcelProperty("岗位要求")
     private String positionRequirement;
 
+    @ExcelProperty("岗位职责")
+    private String jobDescription;
+
     @ExcelProperty(value = "岗位标签", converter = StringArrayConverter.class)
     private List<String> positionTags;
 

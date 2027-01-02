@@ -55,6 +55,38 @@ class AdmissionMajorSearchMapperTest {
         assertThat(properties(page).subList(0, properties(count).size())).isEqualTo(properties(count));
     }
 
+    @Test
+    void groupMatchQueriesReuseOnlyTheDetailLevelConditions() {
+        AdmissionGroupCriteria criteria = criteriaBuilder()
+                .requiredSubjects(List.of("物理", "化学"))
+                .catalogMajorIds(List.of(101L, 102L))
+                .majorName("数学")
+                .minTuition(0).maxTuition(8000).build();
+        Map<String, Object> params = Map.of("criteria", criteria, "groupIds", List.of(7, 8));
+        String flags = sql(boundSql("selectGroupMatchFlags", params));
+        String counts = sql(boundSql("countGroupMatches", params));
+
+        assertThat(flags)
+                .startsWith("WITH selected_catalog_major AS")
+                .contains("SELECT m.id, CASE WHEN 1=1", "AND m.is_deleted = FALSE",
+                        "m.major_id IN (SELECT id FROM selected_catalog_major)",
+                        "m.extra_major_names && ARRAY(SELECT any_name::text FROM selected_catalog_major)",
+                        "m.major_name LIKE '%' || ? || '%'",
+                        "m.tuition IS NOT NULL", "m.tuition >= ?", "m.tuition <= ?",
+                        "AND CASE", "m.subjects && ?::text[]", "m.subjects @> ?", "m.requirement_type IN ('必选1', '必选2', '必选3')",
+                        "FROM t_admission_major_score m WHERE m.group_id IN ( ? , ? )", "AS matched")
+                .doesNotContain("t_admission_group", "FROM t_admission_major_score sm", "ORDER BY", "LIMIT", "OFFSET");
+        assertThat(counts)
+                .startsWith("WITH selected_catalog_major AS")
+                .contains("SELECT grouped.group_id, COUNT(*) FILTER (WHERE grouped.matched) AS matched_count",
+                        "COUNT(*) FILTER (WHERE NOT grouped.matched) AS other_count",
+                        "FROM (SELECT m.group_id, CASE WHEN 1=1", "m.major_name LIKE '%' || ? || '%'",
+                        "WHERE m.group_id IN ( ? , ? )", "GROUP BY grouped.group_id")
+                .doesNotContain("t_admission_group", "FROM t_admission_major_score sm", "ORDER BY", "LIMIT", "OFFSET");
+        assertThat(properties(boundSql("selectGroupMatchFlags", params)))
+                .isEqualTo(properties(boundSql("countGroupMatches", params)));
+    }
+
     @ParameterizedTest
     @CsvSource({
             "ENROLLMENT_COUNT_ASC, major_enrollment_count ASC NULLS LAST",
@@ -94,6 +126,11 @@ class AdmissionMajorSearchMapperTest {
     private static BoundSql boundSql(String method, AdmissionGroupCriteria criteria) {
         return CONFIGURATION.getMappedStatement(AdmissionMajorSearchMapper.class.getName() + "." + method)
                 .getBoundSql(Map.of("criteria", criteria, "size", 10, "offset", 0L));
+    }
+
+    private static BoundSql boundSql(String method, Map<String, Object> params) {
+        return CONFIGURATION.getMappedStatement(AdmissionMajorSearchMapper.class.getName() + "." + method)
+                .getBoundSql(params);
     }
 
     private static List<String> properties(BoundSql boundSql) {

@@ -29,7 +29,7 @@ public interface EnterpriseMapper extends BaseMapper<Enterprise> {
     @Select("SELECT id FROM t_enterprise WHERE enterprise_name = #{enterpriseName} AND is_deleted = FALSE")
     Long findIdByEnterpriseName(@Param("enterpriseName") String enterpriseName);
 
-    @Insert("<script>INSERT INTO t_enterprise (id, city_name, enterprise_name, enterprise_nature, enterprise_type, logo_url, official_website, region, enterprise_scale, main_business, enterprise_intro, recruitment_status, is_deleted, created_at, updated_at) VALUES <foreach collection='list' item='e' separator=','>(#{e.id}, #{e.cityName}, #{e.enterpriseName}, #{e.enterpriseNature}, #{e.enterpriseType}, #{e.logoUrl}, #{e.officialWebsite}, #{e.region}, #{e.enterpriseScale}, #{e.mainBusiness}, #{e.enterpriseIntro}, #{e.recruitmentStatus}, #{e.isDeleted}, #{e.createdAt}, #{e.updatedAt})</foreach></script>")
+    @Insert("<script>INSERT INTO t_enterprise (id, city_name, enterprise_name, enterprise_nature, enterprise_type, logo_url, official_website, region, enterprise_scale, main_business, enterprise_intro, recruitment_status, parent_id, founded_date, leader, credit_code, is_deleted, created_at, updated_at) VALUES <foreach collection='list' item='e' separator=','>(#{e.id}, #{e.cityName}, #{e.enterpriseName}, #{e.enterpriseNature}, #{e.enterpriseType}, #{e.logoUrl}, #{e.officialWebsite}, #{e.region}, #{e.enterpriseScale}, #{e.mainBusiness}, #{e.enterpriseIntro}, #{e.recruitmentStatus}, #{e.parentId}, #{e.foundedDate}, #{e.leader}, #{e.creditCode}, #{e.isDeleted}, #{e.createdAt}, #{e.updatedAt})</foreach></script>")
     void insertBatch(@Param("list") List<Enterprise> list);
 
     @Select("<script>" +
@@ -65,11 +65,22 @@ public interface EnterpriseMapper extends BaseMapper<Enterprise> {
             "main_business = #{e.mainBusiness}, " +
             "enterprise_intro = #{e.enterpriseIntro}, " +
             "recruitment_status = #{e.recruitmentStatus}, " +
+            "parent_id = #{e.parentId}, " +
+            "founded_date = #{e.foundedDate}, " +
+            "leader = #{e.leader}, " +
+            "credit_code = #{e.creditCode}, " +
             "sort_order = #{e.sortOrder}, " +
             "updated_at = #{e.updatedAt} " +
             "WHERE id = #{e.id}" +
             "</script>")
     void updateEntityById(@Param("e") Enterprise enterprise);
+
+    @Update("<script>" +
+            "UPDATE t_enterprise SET parent_id = NULL, updated_at = NOW() " +
+            "WHERE parent_id IN " +
+            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
+            "</script>")
+    void clearParentIdByParents(@Param("ids") List<Long> ids);
 
     @Delete("DELETE FROM t_enterprise WHERE id = #{id}")
     void deletePhysicallyById(@Param("id") Long id);
@@ -79,4 +90,13 @@ public interface EnterpriseMapper extends BaseMapper<Enterprise> {
             "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
             "</script>")
     void deletePhysicallyBatch(@Param("ids") List<Long> ids);
+
+    /**
+     * 清空企业模块四表（物理 TRUNCATE）：主表 + 岗位 + 企业-行业关联 + 招聘活动。
+     * 四表均为雪花主键（无 SERIAL 序列，不需 RESTART IDENTITY）、纯逻辑外键（无物理 FK 约束），
+     * 同一条语句截断以保证原子性。TRUNCATE 不触发行级触发器。
+     */
+    @Update("TRUNCATE TABLE t_enterprise_industry, t_enterprise_position, " +
+            "t_enterprise_recruitment_event, t_enterprise")
+    void truncateAll();
 }

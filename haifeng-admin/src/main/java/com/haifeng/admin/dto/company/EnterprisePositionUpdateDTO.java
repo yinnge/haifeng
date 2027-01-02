@@ -20,6 +20,9 @@ public class EnterprisePositionUpdateDTO {
     @Size(max = 500, message = "岗位要求长度不能超过500个字符")
     private String positionRequirement;
 
+    /** 岗位职责描述 */
+    private String jobDescription;
+
     private List<String> positionTags;
 
     @Size(max = 30, message = "省份长度不能超过30个字符")

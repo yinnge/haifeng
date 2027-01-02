@@ -22,6 +22,8 @@ public class EnterprisePositionVO implements Serializable {
 
     private String positionName;
     private String recruitmentType;
+    /** 岗位职责描述 */
+    private String jobDescription;
     private String positionRequirement;
     private List<String> positionTags;
     private String province;
@@ -35,4 +37,7 @@ public class EnterprisePositionVO implements Serializable {
     private String applyLink;
     private OffsetDateTime deadline;
     private String positionStatus;
+
+    /** 更新时间：C 端岗位「发布于 YYYY-MM-DD」展示口径 */
+    private OffsetDateTime updatedAt;
 }

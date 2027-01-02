@@ -109,6 +109,16 @@ public class IndustryController {
     }
 
     /**
+     * 清空行业模块（物理 TRUNCATE：行业主表+详情表，不可恢复）
+     */
+    @PostMapping("/clear-all")
+    @OperationLog(module = "行业管理", action = "清空行业数据")
+    public R<Void> clearAll() {
+        industryService.clearAll();
+        return R.ok();
+    }
+
+    /**
      * 导入行业主表xlsx
      */
     @PostMapping("/import")

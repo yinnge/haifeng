@@ -257,6 +257,15 @@ public class AdmissionGroupServiceImpl implements AdmissionGroupService {
     }
 
     @Override
+    @Transactional
+    public void clearAll() {
+        // 同一条 TRUNCATE 语句截断两表（明细表外键引用专业组表），并重置自增序列；
+        // 志愿表/收藏等存的是快照软引用，不设外键，不受影响。
+        admissionGroupMapper.truncateAll();
+        log.warn("专业组数据已全量清空（含专业明细 t_admission_major_score，自增序列已重置）");
+    }
+
+    @Override
     public ImportResultVO importData(MultipartFile file) {
         ImportValidationContext ctx = parseAndValidate(file);
         if (!ctx.errors.isEmpty()) {

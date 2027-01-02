@@ -28,6 +28,9 @@ public class EnterprisePosition {
 
     private String positionRequirement;
 
+    /** 岗位职责描述 */
+    private String jobDescription;
+
     @TableField(typeHandler = StringListTypeHandler.class)
     private List<String> positionTags;
 

@@ -3,6 +3,7 @@ package com.haifeng.app.controller.algorithm.admission;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
+import com.haifeng.app.dto.algorithm.admission.AdmissionUniversityGroupMajorQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
 import com.haifeng.app.vo.algorithm.admission.AdmissionConstraintOptionVO;
@@ -11,6 +12,8 @@ import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorSearchPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectEvaluationOptionsVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectFilterOptionsVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityGroupMajorsVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityPageVO;
 import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 import com.haifeng.common.annotation.RequireLogin;
 import com.haifeng.common.response.R;
@@ -67,6 +70,19 @@ public class AdmissionQueryController {
     @GetMapping("/major/search/page")
     public R<IPage<AdmissionMajorSearchPageVO>> searchMajors(@Valid AdmissionGroupQueryDTO dto) {
         return R.ok(admissionQueryService.searchMajors(dto));
+    }
+
+    /** 院校优先：沿用同一套筛选条件，按院校聚合分页（免登录）。 */
+    @GetMapping("/university/page")
+    public R<IPage<AdmissionUniversityPageVO>> pageUniversities(@Valid AdmissionGroupQueryDTO dto) {
+        return R.ok(admissionQueryService.pageUniversities(dto));
+    }
+
+    /** 院校优先：按专业组懒加载专业明细，返回筛选结果与组内其他专业（免登录）。 */
+    @GetMapping("/university/group/majors")
+    public R<AdmissionUniversityGroupMajorsVO> universityGroupMajors(
+            @Valid AdmissionUniversityGroupMajorQueryDTO dto) {
+        return R.ok(admissionQueryService.universityGroupMajors(dto));
     }
 
     /** 档案决定手动必选科目；游客与分页接口采用相同的档案参数。 */

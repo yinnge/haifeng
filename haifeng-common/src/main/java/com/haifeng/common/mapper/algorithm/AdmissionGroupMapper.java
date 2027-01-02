@@ -48,6 +48,15 @@ public interface AdmissionGroupMapper extends BaseMapper<AdmissionGroup> {
     int physicalDeleteBatchIds(@Param("ids") List<Integer> ids);
 
     /**
+     * 清空专业组与专业明细（物理清空，两表自增序列重置为 1）。
+     * 两表必须在同一条 TRUNCATE 语句中：t_admission_major_score.group_id 外键引用 t_admission_group，
+     * PostgreSQL 的 TRUNCATE 只看外键约束，被引用表须与引用表同语句截断或使用 CASCADE。
+     * TRUNCATE 不触发行级触发器，明细表的 fn_recalc_group 不会逐行重算。
+     */
+    @Update("TRUNCATE TABLE t_admission_major_score, t_admission_group RESTART IDENTITY")
+    void truncateAll();
+
+    /**
      * 自定义全量更新（绕过 MP 的 @Version 拦截器和逻辑删除过滤器）。
      * subjects 是 PostgreSQL text[] 数组列，通过 typeHandler 显式指定。
      */

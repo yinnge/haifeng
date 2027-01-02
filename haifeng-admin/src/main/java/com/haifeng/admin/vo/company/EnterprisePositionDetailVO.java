@@ -18,6 +18,7 @@ public class EnterprisePositionDetailVO {
     private String positionName;
     private String recruitmentType;
     private String positionRequirement;
+    private String jobDescription;
     private List<String> positionTags;
     private String province;
     private String city;

@@ -25,5 +25,8 @@ public interface EnterpriseService {
 
     void batchDelete(List<Long> ids);
 
+    /** 清空企业模块四表（物理 TRUNCATE：主表+岗位+行业关联+招聘活动）；不可恢复 */
+    void clearAll();
+
     ImportResultVO importEnterprises(MultipartFile file);
 }

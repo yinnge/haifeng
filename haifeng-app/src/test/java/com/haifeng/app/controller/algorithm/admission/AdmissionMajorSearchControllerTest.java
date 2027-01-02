@@ -222,13 +222,37 @@ class AdmissionMajorSearchControllerTest {
                 .majorCode("080901")
                 .majorName("计算机科学与技术")
                 .tuition(5500)
+                .description("专业描述")
                 .safetyLevel(new BigDecimal("0.65"))
                 .historyScores(List.of(YearScoreVO.builder().year((short) 2025).minScore(580).build()))
                 .build();
         long universityId = 1_963_748_291_054_372_866L;
         Page<AdmissionMajorSearchPageVO> page = new Page<>(1, 10, 1);
-        page.setRecords(List.of(new AdmissionMajorSearchPageVO(major, 21, universityId, "示例大学",
-                "001", "物理组", "国家专项", "1234", BATCH, (short) 2025, true, 35, 50, null)));
+        page.setRecords(List.of(AdmissionMajorSearchPageVO.builder()
+                .major(major)
+                .groupId(21)
+                .universityId(universityId)
+                .universityName("示例大学")
+                .universityImageUrl("https://cdn.example/logo.png")
+                .universityProvinceName("辽宁")
+                .universityCategory("医药")
+                .universityNature("公办")
+                .universityTags(List.of("保研资格"))
+                .cityName("沈阳")
+                .groupCode("001")
+                .groupName("物理组")
+                .groupSubjectType("物理类")
+                .groupSubjects(List.of("物理", "化学"))
+                .groupRequirementType("必选2")
+                .groupDescription("医学类组")
+                .planType("国家专项")
+                .enrollmentCode("1234")
+                .batch(BATCH)
+                .sourceYear((short) 2025)
+                .historicalReference(true)
+                .admissionCount(35)
+                .enrollmentCount(50)
+                .build()));
         when(service.searchMajors(any(AdmissionGroupQueryDTO.class))).thenReturn(page);
 
         mvc.perform(get(SEARCH_PATH).param("batch", BATCH))
@@ -251,6 +275,17 @@ class AdmissionMajorSearchControllerTest {
                 .andExpect(jsonPath("$.data.records[0].enrollmentCount").value(50))
                 .andExpect(jsonPath("$.data.records[0].admissionCount").value(35))
                 .andExpect(jsonPath("$.data.records[0].historicalReference").value(true))
+                .andExpect(jsonPath("$.data.records[0].description").value("专业描述"))
+                .andExpect(jsonPath("$.data.records[0].groupDescription").value("医学类组"))
+                .andExpect(jsonPath("$.data.records[0].universityImageUrl").value("https://cdn.example/logo.png"))
+                .andExpect(jsonPath("$.data.records[0].universityProvinceName").value("辽宁"))
+                .andExpect(jsonPath("$.data.records[0].universityCategory").value("医药"))
+                .andExpect(jsonPath("$.data.records[0].universityNature").value("公办"))
+                .andExpect(jsonPath("$.data.records[0].universityTags[0]").value("保研资格"))
+                .andExpect(jsonPath("$.data.records[0].cityName").value("沈阳"))
+                .andExpect(jsonPath("$.data.records[0].groupSubjectType").value("物理类"))
+                .andExpect(jsonPath("$.data.records[0].groupSubjects[0]").value("物理"))
+                .andExpect(jsonPath("$.data.records[0].groupRequirementType").value("必选2"))
                 .andExpect(jsonPath("$.data.records[0].major").doesNotHaveJsonPath());
     }
 

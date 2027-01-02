@@ -3,9 +3,11 @@ package com.haifeng.app.controller.company;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.haifeng.app.dto.company.EnterpriseQueryDTO;
 import com.haifeng.app.service.company.EnterpriseService;
+import com.haifeng.app.vo.company.EnterpriseBranchVO;
 import com.haifeng.app.vo.company.EnterpriseIndustryGroupVO;
 import com.haifeng.app.vo.company.EnterpriseListVO;
 import com.haifeng.app.vo.company.EnterprisePositionVO;
+import com.haifeng.app.vo.company.EnterpriseRecruitmentEventVO;
 import com.haifeng.common.annotation.RequireLogin;
 import com.haifeng.common.annotation.RequireVip;
 import com.haifeng.common.response.R;
@@ -50,6 +52,18 @@ public class EnterpriseController {
     @GetMapping("/{enterpriseId}/positions")
     public R<List<EnterprisePositionVO>> positions(@PathVariable @Min(value = 1, message = "ID必须大于0") Long enterpriseId) {
         return R.ok(enterpriseService.positions(enterpriseId));
+    }
+
+    /** 关联分公司简项（公开，主公司 + 同级分公司，仅 id 与名称） */
+    @GetMapping("/{enterpriseId}/branches")
+    public R<List<EnterpriseBranchVO>> branches(@PathVariable @Min(value = 1, message = "ID必须大于0") Long enterpriseId) {
+        return R.ok(enterpriseService.branches(enterpriseId));
+    }
+
+    /** 企业招聘活动列表（公开，状态由前端按时间实时计算） */
+    @GetMapping("/{enterpriseId}/events")
+    public R<List<EnterpriseRecruitmentEventVO>> events(@PathVariable @Min(value = 1, message = "ID必须大于0") Long enterpriseId) {
+        return R.ok(enterpriseService.events(enterpriseId));
     }
 
     /** 企业 → 行业跳转信息 */

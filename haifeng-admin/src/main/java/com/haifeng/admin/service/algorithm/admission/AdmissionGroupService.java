@@ -20,6 +20,8 @@ public interface AdmissionGroupService {
     void delete(Integer id);
     void batchDelete(List<Integer> ids);
     void batchHardDelete(List<Integer> ids);
+    /** 清空全部专业组与专业明细（物理 TRUNCATE，重置自增序列）；志愿表存快照不受影响 */
+    void clearAll();
     ImportResultVO importData(MultipartFile file);
     /** 仅校验上传文件是否合法，不写库；返回错误描述，校验通过返回 null */
     String preValidate(MultipartFile file);

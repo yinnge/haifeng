@@ -25,6 +25,14 @@ public class EnterpriseDetailVO {
     private Boolean isDeleted;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    /** 上级企业ID（主公司为 null） */
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long parentId;
+    private String foundedDate;
+    private String leader;
+    private String creditCode;
+
     // Tab2: 岗位列表
     private List<EnterprisePositionVO> positions;
 

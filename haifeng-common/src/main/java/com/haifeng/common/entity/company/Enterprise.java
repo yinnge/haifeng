@@ -40,6 +40,18 @@ public class Enterprise {
 
     private String recruitmentStatus;
 
+    /** 上级企业ID（逻辑外键，主公司为 NULL，分公司指向主公司） */
+    private Long parentId;
+
+    /** 成立日期 */
+    private String foundedDate;
+
+    /** 负责人 */
+    private String leader;
+
+    /** 统一社会信用代码 */
+    private String creditCode;
+
     private Boolean isDeleted;
 
     /** 排序权重（越大越靠前，C 端热点优先展示） */

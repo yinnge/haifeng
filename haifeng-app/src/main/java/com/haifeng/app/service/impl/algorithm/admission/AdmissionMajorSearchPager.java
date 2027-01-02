@@ -157,8 +157,10 @@ class AdmissionMajorSearchPager {
         List<Integer> groupIds = page.stream().map(row -> row.candidate().getGroupId()).distinct().toList();
         Map<Integer, AdmissionGroup> groups = groupMapper.selectList(new LambdaQueryWrapper<AdmissionGroup>()
                 .select(AdmissionGroup::getId, AdmissionGroup::getUniversityId, AdmissionGroup::getUniversityName,
-                        AdmissionGroup::getGroupCode, AdmissionGroup::getGroupName, AdmissionGroup::getPlanType,
-                        AdmissionGroup::getEnrollmentCode)
+                        AdmissionGroup::getCityName, AdmissionGroup::getGroupCode, AdmissionGroup::getGroupName,
+                        AdmissionGroup::getPlanType, AdmissionGroup::getEnrollmentCode,
+                        AdmissionGroup::getSubjectType, AdmissionGroup::getSubjects,
+                        AdmissionGroup::getRequirementType, AdmissionGroup::getDescription)
                 .in(AdmissionGroup::getId, groupIds).eq(AdmissionGroup::getIsDeleted, false)).stream()
                 .collect(Collectors.toMap(AdmissionGroup::getId, row -> row));
         Map<Long, University> universities = loadUniversities(groups);
@@ -171,12 +173,38 @@ class AdmissionMajorSearchPager {
                 continue;
             }
             University university = universities.get(group.getUniversityId());
-            records.add(new AdmissionMajorSearchPageVO(
-                    admissionHistory.majorView(major, ranked.safety(), candidate.getSourceYear()), group.getId(),
-                    group.getUniversityId(), group.getUniversityName(), group.getGroupCode(), group.getGroupName(),
-                    group.getPlanType(), group.getEnrollmentCode(), candidate.getBatch(), candidate.getSourceYear(),
-                    candidate.getSourceYear() < targetYear, candidate.getAdmissionCount(), candidate.getEnrollmentCount(),
-                    university == null ? null : university.getRecommendationRate()));
+            records.add(AdmissionMajorSearchPageVO.builder()
+                    .major(admissionHistory.majorView(major, ranked.safety(), candidate.getSourceYear()))
+                    .groupId(group.getId())
+                    .universityId(group.getUniversityId())
+                    .universityName(group.getUniversityName())
+                    .universityImageUrl(university == null ? null : university.getImageUrl())
+                    .universityProvinceName(university == null ? null : university.getProvinceName())
+                    .universityCityName(university == null ? null : university.getCityName())
+                    .universityCategory(university == null ? null : university.getCategory())
+                    .universityNature(university == null ? null : university.getNature())
+                    .universityEducationLevel(university == null ? null : university.getEducationLevel())
+                    .universityHasDoctorate(university == null ? null : university.getHasDoctorate())
+                    .universityHasMaster(university == null ? null : university.getHasMaster())
+                    .universityDepartment(university == null ? null : university.getDepartment())
+                    .universityTags(university == null ? null : university.getTags())
+                    .universityFamousUnion(university == null ? null : university.getFamousUnion())
+                    .recommendationRate(university == null ? null : university.getRecommendationRate())
+                    .cityName(group.getCityName())
+                    .groupCode(group.getGroupCode())
+                    .groupName(group.getGroupName())
+                    .groupSubjectType(group.getSubjectType())
+                    .groupSubjects(group.getSubjects())
+                    .groupRequirementType(group.getRequirementType())
+                    .groupDescription(group.getDescription())
+                    .planType(group.getPlanType())
+                    .enrollmentCode(group.getEnrollmentCode())
+                    .batch(candidate.getBatch())
+                    .sourceYear(candidate.getSourceYear())
+                    .historicalReference(candidate.getSourceYear() < targetYear)
+                    .admissionCount(candidate.getAdmissionCount())
+                    .enrollmentCount(candidate.getEnrollmentCount())
+                    .build());
         }
         return records;
     }
@@ -188,7 +216,11 @@ class AdmissionMajorSearchPager {
             return Map.of();
         }
         return universityMapper.selectList(new LambdaQueryWrapper<University>()
-                .select(University::getId, University::getRecommendationRate)
+                .select(University::getId, University::getImageUrl, University::getProvinceName,
+                        University::getCityName, University::getCategory, University::getNature,
+                        University::getEducationLevel, University::getRecommendationRate,
+                        University::getHasDoctorate, University::getHasMaster, University::getDepartment,
+                        University::getTags, University::getFamousUnion)
                 .in(University::getId, ids).eq(University::getStatus, 1)).stream()
                 .collect(Collectors.toMap(University::getId, row -> row));
     }

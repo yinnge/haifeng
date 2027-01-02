@@ -1,7 +1,14 @@
 package com.haifeng.app.controller.algorithm.admission;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
+import com.haifeng.app.dto.algorithm.admission.AdmissionUniversityGroupMajorQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
+import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityGroupMajorsVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityGroupVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityPageVO;
 import com.haifeng.common.enums.AdmissionGroupSort;
 import com.haifeng.common.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,10 +21,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.BindException;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -125,6 +136,86 @@ class AdmissionQueryControllerTest {
     @Test
     void rejectsIndexesBeyondBindingLimit() throws Exception {
         mvc.perform(get(PATH).param("batch", "本科批").param("locations[256].provinceName", "浙江"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void returnsUniversityPrioritySummaryWithUnwrappedGroupFields() throws Exception {
+        AdmissionGroupPageVO group = AdmissionGroupPageVO.builder()
+                .id(21)
+                .universityName("示例大学")
+                .groupCode("301")
+                .groupName("第301组")
+                .safetyLevel(new java.math.BigDecimal("0.80"))
+                .levelShort("保")
+                .build();
+        Page<AdmissionUniversityPageVO> page = new Page<>(1, 10, 1);
+        page.setRecords(List.of(AdmissionUniversityPageVO.builder()
+                .universityId(100L)
+                .universityName("示例大学")
+                .safetyLevel(new java.math.BigDecimal("0.80"))
+                .levelShort("保")
+                .admissionCountTotal(34L)
+                .enrollmentCountTotal(30L)
+                .representativeGroupId(21)
+                .groups(List.of(AdmissionUniversityGroupVO.builder()
+                        .group(group)
+                        .matchedMajorCount(2)
+                        .otherMajorCount(1)
+                        .build()))
+                .build()));
+        when(service.pageUniversities(any(AdmissionGroupQueryDTO.class))).thenReturn(page);
+
+        mvc.perform(get("/api/v1/app/admission/university/page")
+                        .param("batch", "本科批")
+                        .param("sort", "SAFETY_DESC"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].universityId").isString())
+                .andExpect(jsonPath("$.data.records[0].universityId").value("100"))
+                .andExpect(jsonPath("$.data.records[0].universityName").value("示例大学"))
+                .andExpect(jsonPath("$.data.records[0].admissionCountTotal").value(34))
+                .andExpect(jsonPath("$.data.records[0].enrollmentCountTotal").value(30))
+                .andExpect(jsonPath("$.data.records[0].groups[0].id").value(21))
+                .andExpect(jsonPath("$.data.records[0].groups[0].groupCode").value("301"))
+                .andExpect(jsonPath("$.data.records[0].groups[0].matchedMajorCount").value(2))
+                .andExpect(jsonPath("$.data.records[0].groups[0].otherMajorCount").value(1))
+                .andExpect(jsonPath("$.data.records[0].groups[0].group").doesNotHaveJsonPath());
+    }
+
+    @Test
+    void bindsUniversityGroupMajorsQueryAndSplitsMatchedAndOther() throws Exception {
+        when(service.universityGroupMajors(any(AdmissionUniversityGroupMajorQueryDTO.class)))
+                .thenReturn(AdmissionUniversityGroupMajorsVO.builder()
+                        .groupId(7)
+                        .matched(List.of(AdmissionMajorPageVO.builder()
+                                .id(11).majorCode("A").majorName("数学").build()))
+                        .other(List.of(AdmissionMajorPageVO.builder()
+                                .id(12).majorCode("B").majorName("物理").build()))
+                        .build());
+
+        mvc.perform(get("/api/v1/app/admission/university/group/majors")
+                        .param("batch", "本科批")
+                        .param("groupId", "7")
+                        .param("majorName", "数"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.groupId").value(7))
+                .andExpect(jsonPath("$.data.matched[0].majorName").value("数学"))
+                .andExpect(jsonPath("$.data.other[0].majorName").value("物理"));
+
+        ArgumentCaptor<AdmissionUniversityGroupMajorQueryDTO> captor =
+                ArgumentCaptor.forClass(AdmissionUniversityGroupMajorQueryDTO.class);
+        verify(service).universityGroupMajors(captor.capture());
+        assertThat(captor.getValue().getGroupId()).isEqualTo(7);
+        assertThat(captor.getValue().getMajorName()).isEqualTo("数");
+    }
+
+    @Test
+    void rejectsUniversityGroupMajorsWithoutGroupId() throws Exception {
+        mvc.perform(get("/api/v1/app/admission/university/group/majors").param("batch", "本科批"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
 
