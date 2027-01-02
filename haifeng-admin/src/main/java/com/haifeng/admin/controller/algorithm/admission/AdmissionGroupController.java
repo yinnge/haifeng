@@ -79,6 +79,13 @@ public class AdmissionGroupController {
         return R.ok();
     }
 
+    @PostMapping("/clear-all")
+    @OperationLog(module = "专业组管理", action = "清空专业组数据")
+    public R<Void> clearAll() {
+        admissionGroupService.clearAll();
+        return R.ok();
+    }
+
     @PostMapping("/pre-validate")
     @OperationLog(module = "专业组管理", action = "校验导入文件")
     public R<String> preValidate(@RequestParam("file") MultipartFile file) {

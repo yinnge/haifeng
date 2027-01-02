@@ -57,6 +57,11 @@ public interface IndustryService {
     void batchDelete(List<Long> ids);
 
     /**
+     * 清空行业模块两表（物理 TRUNCATE：主表+详情表）；不可恢复
+     */
+    void clearAll();
+
+    /**
      * 导入行业主表xlsx
      */
     ImportResultVO importIndustries(MultipartFile file);

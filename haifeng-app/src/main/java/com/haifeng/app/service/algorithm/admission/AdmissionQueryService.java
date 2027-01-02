@@ -3,6 +3,7 @@ package com.haifeng.app.service.algorithm.admission;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
+import com.haifeng.app.dto.algorithm.admission.AdmissionUniversityGroupMajorQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionConstraintOptionVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionGroupPageVO;
@@ -10,6 +11,8 @@ import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorSearchPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectEvaluationOptionsVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectFilterOptionsVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityGroupMajorsVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityPageVO;
 import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 
 import java.util.List;
@@ -28,6 +31,12 @@ public interface AdmissionQueryService {
 
     /** 专业优先：跨专业组按招生明细分页。 */
     IPage<AdmissionMajorSearchPageVO> searchMajors(AdmissionGroupQueryDTO dto);
+
+    /** 院校优先：按院校聚合分页，仅返回当前筛选命中的专业组。 */
+    IPage<AdmissionUniversityPageVO> pageUniversities(AdmissionGroupQueryDTO dto);
+
+    /** 院校优先：按专业组懒加载组内专业明细，并拆分筛选结果/组内其他专业。 */
+    AdmissionUniversityGroupMajorsVO universityGroupMajors(AdmissionUniversityGroupMajorQueryDTO dto);
 
     AdmissionSubjectFilterOptionsVO subjectFilterOptions(GuestArchiveQueryDTO dto);
 

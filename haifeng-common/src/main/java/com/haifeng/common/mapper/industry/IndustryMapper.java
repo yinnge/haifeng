@@ -76,4 +76,12 @@ public interface IndustryMapper extends BaseMapper<Industry> {
 
     @Insert("<script>INSERT INTO t_industry (id, industry_name, category, icon_class, description, annual_growth_rate, market_scale, talent_gap, investment_heat, growth_trend, market_trend, talent_trend, investment_trend, is_deleted, created_at, updated_at) VALUES <foreach collection='list' item='i' separator=','>(#{i.id}, #{i.industryName}, #{i.category}, #{i.iconClass}, #{i.description}, #{i.annualGrowthRate}, #{i.marketScale}, #{i.talentGap}, #{i.investmentHeat}, #{i.growthTrend}, #{i.marketTrend}, #{i.talentTrend}, #{i.investmentTrend}, #{i.isDeleted}, #{i.createdAt}, #{i.updatedAt})</foreach></script>")
     void insertBatch(@Param("list") List<Industry> list);
+
+    /**
+     * 清空行业模块两表（物理 TRUNCATE）：行业主表 + 行业详情表。
+     * 两表均为雪花主键（无 SERIAL 序列，不需 RESTART IDENTITY）、纯逻辑外键（无物理 FK 约束），
+     * 同一条语句截断以保证原子性。TRUNCATE 不触发行级触发器。
+     */
+    @Update("TRUNCATE TABLE t_industry_detail, t_industry")
+    void truncateAll();
 }

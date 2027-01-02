@@ -99,6 +99,16 @@ public class EnterpriseController {
     }
 
     /**
+     * 清空企业模块（物理 TRUNCATE：企业主表+岗位+企业-行业关联+招聘活动，不可恢复）
+     */
+    @PostMapping("/clear-all")
+    @OperationLog(module = "企业管理", action = "清空企业数据")
+    public R<Void> clearAll() {
+        enterpriseService.clearAll();
+        return R.ok();
+    }
+
+    /**
      * 导入企业
      */
     @PostMapping("/import")

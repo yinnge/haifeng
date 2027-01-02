@@ -296,6 +296,15 @@ public class IndustryServiceImpl implements IndustryService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void clearAll() {
+        // 一条 TRUNCATE 同语句截断两表（行业主表+详情表）；
+        // 雪花主键无序列可重置，逻辑外键无 FK 约束，不需要 CASCADE / RESTART IDENTITY。
+        industryMapper.truncateAll();
+        log.warn("行业数据已全量清空（含行业详情表）");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public ImportResultVO importIndustries(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(400, "请上传Excel文件");

@@ -80,6 +80,9 @@ public class EnterpriseServiceImpl implements EnterpriseService {
             if (enterprise.getCreatedAt() != null) {
                 vo.setCreatedAt(enterprise.getCreatedAt().toLocalDateTime());
             }
+            if (enterprise.getUpdatedAt() != null) {
+                vo.setUpdatedAt(enterprise.getUpdatedAt().toLocalDateTime());
+            }
             return vo;
         });
     }
@@ -138,6 +141,7 @@ public class EnterpriseServiceImpl implements EnterpriseService {
         if (enterpriseMapper.existsByEnterpriseName(dto.getEnterpriseName())) {
             throw new BusinessException(400, "企业名称已存在");
         }
+        validateParentId(dto.getParentId(), null);
 
         OffsetDateTime now = OffsetDateTime.now();
         Long enterpriseId = SnowflakeIdGenerator.nextId();
@@ -155,6 +159,10 @@ public class EnterpriseServiceImpl implements EnterpriseService {
                 .mainBusiness(dto.getMainBusiness())
                 .enterpriseIntro(dto.getEnterpriseIntro())
                 .recruitmentStatus(dto.getRecruitmentStatus())
+                .parentId(dto.getParentId())
+                .foundedDate(dto.getFoundedDate())
+                .leader(dto.getLeader())
+                .creditCode(dto.getCreditCode())
                 .sortOrder(dto.getSortOrder() != null ? dto.getSortOrder() : 0)
                 .isDeleted(false)
                 .createdAt(now)
@@ -192,6 +200,11 @@ public class EnterpriseServiceImpl implements EnterpriseService {
         enterprise.setMainBusiness(dto.getMainBusiness());
         enterprise.setEnterpriseIntro(dto.getEnterpriseIntro());
         enterprise.setRecruitmentStatus(dto.getRecruitmentStatus());
+        validateParentId(dto.getParentId(), id);
+        enterprise.setParentId(dto.getParentId());
+        enterprise.setFoundedDate(dto.getFoundedDate());
+        enterprise.setLeader(dto.getLeader());
+        enterprise.setCreditCode(dto.getCreditCode());
         enterprise.setSortOrder(dto.getSortOrder() != null ? dto.getSortOrder()
                 : (enterprise.getSortOrder() != null ? enterprise.getSortOrder() : 0));
         enterprise.setUpdatedAt(OffsetDateTime.now());
@@ -222,6 +235,9 @@ public class EnterpriseServiceImpl implements EnterpriseService {
             throw new BusinessException(404, "企业不存在");
         }
 
+        // 先解除下级企业对本企业的 parent_id 引用，避免悬空外键
+        enterpriseMapper.clearParentIdByParents(List.of(id));
+
         // 删除关联的岗位
         enterprisePositionMapper.deleteByEnterpriseId(id);
 
@@ -241,6 +257,9 @@ public class EnterpriseServiceImpl implements EnterpriseService {
             throw new BusinessException(400, "请选择要删除的企业");
         }
 
+        // 先解除下级企业对本批企业的 parent_id 引用，避免悬空外键
+        enterpriseMapper.clearParentIdByParents(ids);
+
         // 批量删除关联的岗位
         enterprisePositionMapper.deleteByEnterpriseIds(ids);
 
@@ -252,6 +271,15 @@ public class EnterpriseServiceImpl implements EnterpriseService {
         int deleted = ids.size();
 
         log.info("批量硬删除企业成功: 删除数量={}, ids={}", deleted, ids);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void clearAll() {
+        // 一条 TRUNCATE 同语句截断四表（企业主表+岗位+行业关联+招聘活动）；
+        // 雪花主键无序列可重置，全部逻辑外键无 FK 约束，不需要 CASCADE / RESTART IDENTITY。
+        enterpriseMapper.truncateAll();
+        log.warn("企业数据已全量清空（含岗位、企业-行业关联、招聘活动）");
     }
 
     @Override
@@ -268,6 +296,8 @@ public class EnterpriseServiceImpl implements EnterpriseService {
         Map<String, Long> enterpriseNameToIdMap = new HashMap<>();
         // 文件内企业名称重复检查
         Set<String> enterpriseNamesInFile = new HashSet<>();
+        // 文件内已声明母公司的企业名（用于阻断二级嵌套）
+        Set<String> childNamesInFile = new HashSet<>();
         // 文件内岗位 (enterpriseId, positionName) 重复检查
         Set<String> positionKeysInFile = new HashSet<>();
         int insertCount = 0;
@@ -326,9 +356,19 @@ public class EnterpriseServiceImpl implements EnterpriseService {
 
                     // 查询库中是否已存在（用于补空合并）
                     Enterprise existing = enterpriseMapper.selectByEnterpriseName(enterpriseName);
+                    // 母公司名称 -> parentId：仅当本行 parent_id 为空时解析，已有上级一律不覆盖
+                    Long parentId = null;
+                    if (StringUtils.hasText(data.getParentEnterpriseName())) {
+                        if (existing == null || existing.getParentId() == null) {
+                            parentId = resolveParentIdFromName(
+                                    data.getParentEnterpriseName().trim(), enterpriseName,
+                                    enterpriseNameToIdMap, childNamesInFile);
+                        }
+                        childNamesInFile.add(enterpriseName);
+                    }
                     if (existing != null) {
                         // 已存在：仅填补数据库中为 NULL 的列，已有数据一律不覆盖
-                        boolean changed = mergeEnterpriseIfBlank(existing, data, now);
+                        boolean changed = mergeEnterpriseIfBlank(existing, data, parentId, now);
                         if (changed) {
                             enterprisesToUpdate.add(existing);
                         }
@@ -383,6 +423,18 @@ public class EnterpriseServiceImpl implements EnterpriseService {
                         errorMsgs.add("企业主表第" + rowNum + "行：招聘状态长度不能超过20个字符");
                         continue;
                     }
+                    if (StringUtils.hasText(data.getFoundedDate()) && data.getFoundedDate().length() > 30) {
+                        errorMsgs.add("企业主表第" + rowNum + "行：成立日期长度不能超过30个字符");
+                        continue;
+                    }
+                    if (StringUtils.hasText(data.getLeader()) && data.getLeader().length() > 50) {
+                        errorMsgs.add("企业主表第" + rowNum + "行：负责人长度不能超过50个字符");
+                        continue;
+                    }
+                    if (StringUtils.hasText(data.getCreditCode()) && data.getCreditCode().length() > 32) {
+                        errorMsgs.add("企业主表第" + rowNum + "行：统一社会信用代码长度不能超过32个字符");
+                        continue;
+                    }
 
                     Long enterpriseId = SnowflakeIdGenerator.nextId();
                     enterpriseNameToIdMap.put(enterpriseName, enterpriseId);
@@ -400,6 +452,10 @@ public class EnterpriseServiceImpl implements EnterpriseService {
                             .mainBusiness(data.getMainBusiness())
                             .enterpriseIntro(data.getEnterpriseIntro())
                             .recruitmentStatus(data.getRecruitmentStatus())
+                            .parentId(parentId)
+                            .foundedDate(StringUtils.hasText(data.getFoundedDate()) ? data.getFoundedDate().trim() : null)
+                            .leader(StringUtils.hasText(data.getLeader()) ? data.getLeader().trim() : null)
+                            .creditCode(StringUtils.hasText(data.getCreditCode()) ? data.getCreditCode().trim() : null)
                             .isDeleted(false)
                             .createdAt(now)
                             .updatedAt(now)
@@ -408,7 +464,7 @@ public class EnterpriseServiceImpl implements EnterpriseService {
                     enterprisesToInsert.add(enterprise);
                     insertCount++;
                 } catch (Exception e) {
-                    errorMsgs.add("企业主表第" + rowNum + "行：数据库操作失败[" + enterpriseName + "]：" + e.getMessage());
+                    errorMsgs.add("企业主表第" + rowNum + "行：处理失败[" + enterpriseName + "]：" + e.getMessage());
                 }
             }
 
@@ -535,6 +591,7 @@ public class EnterpriseServiceImpl implements EnterpriseService {
                                 .positionName(positionName)
                                 .recruitmentType(data.getRecruitmentType())
                                 .positionRequirement(data.getPositionRequirement())
+                                .jobDescription(data.getJobDescription())
                                 .positionTags(data.getPositionTags())
                                 .province(data.getProvince())
                                 .city(data.getCity())
@@ -555,7 +612,7 @@ public class EnterpriseServiceImpl implements EnterpriseService {
                         positionsToInsert.add(position);
                         insertCount++;
                     } catch (Exception e) {
-                        errorMsgs.add("企业岗位第" + rowNum + "行：数据库操作失败[" + enterpriseName + "]：" + e.getMessage());
+                        errorMsgs.add("企业岗位第" + rowNum + "行：处理失败[" + enterpriseName + "]：" + e.getMessage());
                     }
                 }
             }
@@ -617,7 +674,7 @@ public class EnterpriseServiceImpl implements EnterpriseService {
      * 企业主表合并补空：仅当库中字段为 NULL 且上传有值时填充，已有数据不覆盖。
      * 返回是否有字段被填充。
      */
-    private boolean mergeEnterpriseIfBlank(Enterprise existing, EnterpriseExcelDTO dto, OffsetDateTime now) {
+    private boolean mergeEnterpriseIfBlank(Enterprise existing, EnterpriseExcelDTO dto, Long parentId, OffsetDateTime now) {
         boolean changed = false;
         if (existing.getCityName() == null && StringUtils.hasText(dto.getCityName())) {
             existing.setCityName(dto.getCityName().trim());
@@ -659,6 +716,22 @@ public class EnterpriseServiceImpl implements EnterpriseService {
             existing.setRecruitmentStatus(dto.getRecruitmentStatus().trim());
             changed = true;
         }
+        if (existing.getParentId() == null && parentId != null) {
+            existing.setParentId(parentId);
+            changed = true;
+        }
+        if (existing.getFoundedDate() == null && StringUtils.hasText(dto.getFoundedDate())) {
+            existing.setFoundedDate(dto.getFoundedDate().trim());
+            changed = true;
+        }
+        if (existing.getLeader() == null && StringUtils.hasText(dto.getLeader())) {
+            existing.setLeader(dto.getLeader().trim());
+            changed = true;
+        }
+        if (existing.getCreditCode() == null && StringUtils.hasText(dto.getCreditCode())) {
+            existing.setCreditCode(dto.getCreditCode().trim());
+            changed = true;
+        }
         if (changed) {
             existing.setUpdatedAt(now);
         }
@@ -677,6 +750,10 @@ public class EnterpriseServiceImpl implements EnterpriseService {
         }
         if (existing.getPositionRequirement() == null && StringUtils.hasText(dto.getPositionRequirement())) {
             existing.setPositionRequirement(dto.getPositionRequirement().trim());
+            changed = true;
+        }
+        if (existing.getJobDescription() == null && StringUtils.hasText(dto.getJobDescription())) {
+            existing.setJobDescription(dto.getJobDescription().trim());
             changed = true;
         }
         if ((existing.getPositionTags() == null || existing.getPositionTags().isEmpty())
@@ -732,6 +809,57 @@ public class EnterpriseServiceImpl implements EnterpriseService {
             existing.setUpdatedAt(now);
         }
         return changed;
+    }
+
+    /**
+     * 校验手工维护的上级企业：不允许指向自身、不存在企业，或已是分公司的企业（仅支持主-次两层）。
+     */
+    private void validateParentId(Long parentId, Long selfId) {
+        if (parentId == null) {
+            return;
+        }
+        if (parentId.equals(selfId)) {
+            throw new BusinessException(400, "上级企业不能是企业自身");
+        }
+        Enterprise parent = enterpriseMapper.selectByIdCustom(parentId);
+        if (parent == null) {
+            throw new BusinessException(400, "上级企业不存在");
+        }
+        if (parent.getParentId() != null) {
+            throw new BusinessException(400, "上级企业'" + parent.getEnterpriseName() + "'不是主公司，不支持多级关联");
+        }
+    }
+
+    /**
+     * xlsx 导入：按「母公司名称」解析 parentId，优先本文件主表，其次数据库。
+     * 解析失败抛 IllegalArgumentException，由行级 try-catch 转为带行号的错误信息。
+     */
+    private Long resolveParentIdFromName(String parentName, String selfName,
+                                         Map<String, Long> enterpriseNameToIdMap,
+                                         Set<String> childNamesInFile) {
+        if (!StringUtils.hasText(parentName)) {
+            return null;
+        }
+        parentName = parentName.trim();
+        if (parentName.equals(selfName)) {
+            throw new IllegalArgumentException("母公司名称不能与企业名称相同");
+        }
+        if (childNamesInFile.contains(parentName)) {
+            throw new IllegalArgumentException("母公司名称'" + parentName + "'不是主公司，不支持多级关联");
+        }
+        Long parentId = enterpriseNameToIdMap.get(parentName);
+        if (parentId == null) {
+            Enterprise parent = enterpriseMapper.selectByEnterpriseName(parentName);
+            if (parent == null) {
+                throw new IllegalArgumentException("母公司名称'" + parentName + "'在企业数据Sheet与数据库中均不存在");
+            }
+            if (parent.getParentId() != null) {
+                throw new IllegalArgumentException("母公司名称'" + parentName + "'不是主公司，不支持多级关联");
+            }
+            parentId = parent.getId();
+            enterpriseNameToIdMap.put(parentName, parentId);
+        }
+        return parentId;
     }
 
     /**

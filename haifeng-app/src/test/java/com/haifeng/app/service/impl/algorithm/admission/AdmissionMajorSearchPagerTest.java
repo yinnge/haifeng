@@ -99,12 +99,18 @@ class AdmissionMajorSearchPagerTest {
         assertThat(second.getTotal()).isEqualTo(-1);
         assertThat(ids(second)).containsExactly(2, 3);
         assertThat(ids(third)).containsExactly(4);
-        assertThat(first.getRecords().get(0).enrollmentCount()).isNull();
-        assertThat(first.getRecords().get(0).admissionCount()).isEqualTo(100);
-        assertThat(first.getRecords().get(0).major().getHistoryScores().get(0).getAdmissionCount()).isEqualTo(60);
-        assertThat(first.getRecords().get(0).groupId()).isEqualTo(9);
-        assertThat(first.getRecords().get(0).universityId()).isEqualTo(773L);
-        assertThat(first.getRecords().get(0).recommendationRate()).isEqualByComparingTo("20");
+        assertThat(first.getRecords().get(0).getEnrollmentCount()).isNull();
+        assertThat(first.getRecords().get(0).getAdmissionCount()).isEqualTo(100);
+        assertThat(first.getRecords().get(0).getMajor().getHistoryScores().get(0).getAdmissionCount()).isEqualTo(60);
+        assertThat(first.getRecords().get(0).getGroupId()).isEqualTo(9);
+        assertThat(first.getRecords().get(0).getUniversityId()).isEqualTo(773L);
+        assertThat(first.getRecords().get(0).getRecommendationRate()).isEqualByComparingTo("20");
+        assertThat(first.getRecords().get(0).getUniversityImageUrl()).isEqualTo("https://cdn.example/logo.png");
+        assertThat(first.getRecords().get(0).getUniversityProvinceName()).isEqualTo("辽宁");
+        assertThat(first.getRecords().get(0).getGroupSubjectType()).isEqualTo("物理类");
+        assertThat(first.getRecords().get(0).getGroupSubjects()).containsExactly("物理", "化学");
+        assertThat(first.getRecords().get(0).getGroupRequirementType()).isEqualTo("必选2");
+        assertThat(first.getRecords().get(0).getGroupDescription()).isEqualTo("医学类组");
         verify(safetyService, never()).calculateMajorSafety(any(), any(), any(), any(), any(), any());
         verify(searchMapper, never()).countByCondition(any());
     }
@@ -142,8 +148,8 @@ class AdmissionMajorSearchPagerTest {
         IPage<AdmissionMajorSearchPageVO> second = pager.page(criteria, ARCHIVE, UNFILTERED, 2, 1);
 
         assertThat(first.getTotal()).isEqualTo(2);
-        assertThat(first.getRecords().get(0).enrollmentCount()).isZero();
-        assertThat(first.getRecords().get(0).admissionCount()).isEqualTo(100);
+        assertThat(first.getRecords().get(0).getEnrollmentCount()).isZero();
+        assertThat(first.getRecords().get(0).getAdmissionCount()).isEqualTo(100);
         assertThat(second.getTotal()).isEqualTo(-1);
         assertThat(ids(second)).containsExactly(2);
         verify(searchMapper).countByCondition(criteria);
@@ -178,9 +184,14 @@ class AdmissionMajorSearchPagerTest {
                         .majorCode("A" + id).majorName("数学")
                         .history(List.of(Map.of("year", 2025, "admissionCount", 60))).build()).toList());
         when(groupMapper.selectList(any())).thenReturn(List.of(AdmissionGroup.builder().id(9).universityId(773L)
-                .universityName("示例大学").groupCode("301").build()));
+                .universityName("示例大学").groupCode("301").groupName("第301组")
+                .subjectType("物理类").subjects(List.of("物理", "化学")).requirementType("必选2")
+                .description("医学类组").build()));
         when(universityMapper.selectList(any())).thenReturn(List.of(University.builder().id(773L)
-                .recommendationRate(new BigDecimal("20")).build()));
+                .recommendationRate(new BigDecimal("20")).imageUrl("https://cdn.example/logo.png")
+                .provinceName("辽宁").category("医药").nature("公办").educationLevel("本科")
+                .hasDoctorate(true).hasMaster(true).department("省属").tags(List.of("保研资格"))
+                .famousUnion(List.of("卓越医生")).build()));
     }
 
     private static AdmissionGroupCriteria criteria(AdmissionGroupSort sort) {
@@ -202,6 +213,6 @@ class AdmissionMajorSearchPagerTest {
     }
 
     private static List<Integer> ids(IPage<AdmissionMajorSearchPageVO> page) {
-        return page.getRecords().stream().map(row -> row.major().getId()).toList();
+        return page.getRecords().stream().map(row -> row.getMajor().getId()).toList();
     }
 }

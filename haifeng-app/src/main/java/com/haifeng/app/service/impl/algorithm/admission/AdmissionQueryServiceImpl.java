@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.haifeng.app.converter.SubjectsArrayConverter;
 import com.haifeng.app.dto.algorithm.admission.AdmissionGroupQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.AdmissionMajorQueryDTO;
+import com.haifeng.app.dto.algorithm.admission.AdmissionUniversityGroupMajorQueryDTO;
 import com.haifeng.app.dto.algorithm.admission.GuestArchiveQueryDTO;
 import com.haifeng.app.service.algorithm.admission.AdmissionQueryService;
 import com.haifeng.app.vo.algorithm.admission.AdmissionConstraintOptionVO;
@@ -13,6 +14,9 @@ import com.haifeng.app.vo.algorithm.admission.AdmissionMajorPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionMajorSearchPageVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectEvaluationOptionsVO;
 import com.haifeng.app.vo.algorithm.admission.AdmissionSubjectFilterOptionsVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityGroupMajorsVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityGroupVO;
+import com.haifeng.app.vo.algorithm.admission.AdmissionUniversityPageVO;
 import com.haifeng.app.vo.algorithm.admission.FavoriteGroupsVO;
 import com.haifeng.common.entity.algorithm.AdmissionGroup;
 import com.haifeng.common.entity.algorithm.AdmissionMajorScore;
@@ -24,7 +28,9 @@ import com.haifeng.common.enums.FavoriteTargetType;
 import com.haifeng.common.exception.BusinessException;
 import com.haifeng.common.mapper.algorithm.AdmissionGroupMapper;
 import com.haifeng.common.mapper.algorithm.AdmissionMajorScoreMapper;
+import com.haifeng.common.mapper.algorithm.AdmissionMajorSearchMapper;
 import com.haifeng.common.mapper.algorithm.query.AdmissionGroupCriteria;
+import com.haifeng.common.mapper.algorithm.query.AdmissionMajorMatchCount;
 import com.haifeng.common.mapper.university.SubjectEvaluationMapper;
 import com.haifeng.common.mapper.university.UniversityMapper;
 import com.haifeng.common.mapper.user.MemberFavoriteMapper;
@@ -57,6 +63,7 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
     private final GuestArchiveResolver guestArchiveResolver;
     private final AdmissionGroupMapper admissionGroupMapper;
     private final AdmissionMajorScoreMapper admissionMajorScoreMapper;
+    private final AdmissionMajorSearchMapper admissionMajorSearchMapper;
     private final UniversityMapper universityMapper;
     private final MemberFavoriteMapper memberFavoriteMapper;
     private final SubjectMatcher subjectMatcher;
@@ -149,6 +156,189 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         MemberGaokao gaokao = resolveArchive(dto, config.unifiedYear());
         AdmissionSafetyRange range = new AdmissionSafetyRange(dto.getMinSafetyLevel(), dto.getMaxSafetyLevel());
         return majorSearchPager.page(buildCriteria(dto, gaokao, config), gaokao, range, dto.getPage(), dto.getSize());
+    }
+
+    @Override
+    public IPage<AdmissionUniversityPageVO> pageUniversities(AdmissionGroupQueryDTO dto) {
+        AdmissionGroupConfigService.Snapshot config = admissionGroupConfigService.get();
+        MemberGaokao gaokao = resolveArchive(dto, config.unifiedYear());
+        AdmissionSafetyRange range = new AdmissionSafetyRange(dto.getMinSafetyLevel(), dto.getMaxSafetyLevel());
+        AdmissionGroupCriteria criteria = buildCriteria(dto, gaokao, config);
+        int page = dto.getPage();
+        int size = dto.getSize();
+        Page<AdmissionUniversityPageVO> result = new Page<>(page, size);
+        List<AdmissionGroup> candidateRefs = admissionGroupMapper.selectCandidatesByCondition(criteria);
+        if (candidateRefs.isEmpty()) {
+            return result.setTotal(0);
+        }
+        List<Integer> candidateIds = candidateRefs.stream().map(AdmissionGroup::getId).toList();
+        List<AdmissionGroup> summaries = loadGroupSummariesInOrder(candidateIds);
+        if (summaries.isEmpty()) {
+            return result.setTotal(0);
+        }
+
+        List<String> userConstraints = constraintMatcherService.matchConstraints(gaokao);
+        SafetyBatchContext ctx = safetyLevelService.buildBatchContext(gaokao, userConstraints);
+        Map<Integer, SafetyCalcResult> safetyByGroupId =
+                computeExactGroupSafety(summaries, gaokao, userConstraints, ctx);
+
+        Map<UniversityKey, List<AdmissionGroup>> matchedByUniversity = new LinkedHashMap<>();
+        for (AdmissionGroup group : summaries) {
+            SafetyCalcResult safety = safetyByGroupId.get(group.getId());
+            if (safety == null || !range.includes(safety.getSafetyLevel())) {
+                continue;
+            }
+            matchedByUniversity.computeIfAbsent(UniversityKey.of(group), key -> new ArrayList<>()).add(group);
+        }
+        if (matchedByUniversity.isEmpty()) {
+            return result.setTotal(0);
+        }
+
+        Map<Long, University> universities = loadUniversities(summaries);
+        List<UniversityAggregate> aggregates = new ArrayList<>(matchedByUniversity.size());
+        int order = 0;
+        for (Map.Entry<UniversityKey, List<AdmissionGroup>> entry : matchedByUniversity.entrySet()) {
+            aggregates.add(buildUniversityAggregate(entry.getKey(), entry.getValue(),
+                    safetyByGroupId, universities, order++));
+        }
+        AdmissionGroupSort sort = criteria.getSort() == null ? AdmissionGroupSort.SAFETY_ASC : criteria.getSort();
+        sortUniversityAggregates(aggregates, sort);
+
+        result.setTotal(aggregates.size());
+        int from = (int) Math.min((long) (page - 1) * size, aggregates.size());
+        int to = Math.min(from + size, aggregates.size());
+        List<UniversityAggregate> pageAggregates = aggregates.subList(from, to);
+        if (pageAggregates.isEmpty()) {
+            return result;
+        }
+
+        List<Integer> pageGroupIds = pageAggregates.stream()
+                .flatMap(aggregate -> aggregate.tabGroups.stream())
+                .map(AdmissionGroup::getId)
+                .toList();
+        Map<Integer, AdmissionGroup> fullGroups = new HashMap<>();
+        for (AdmissionGroup full : loadGroupsInOrder(pageGroupIds)) {
+            fullGroups.put(full.getId(), full);
+        }
+        Map<Integer, AdmissionMajorMatchCount> matchCounts = loadGroupMatchCounts(criteria, pageGroupIds);
+
+        List<AdmissionUniversityPageVO> records = new ArrayList<>(pageAggregates.size());
+        for (UniversityAggregate aggregate : pageAggregates) {
+            AdmissionGroup representativeSummary = aggregate.representativeGroup;
+            AdmissionGroup representativeFull = fullGroups.get(representativeSummary.getId());
+            University university = aggregate.universityId == null ? null : universities.get(aggregate.universityId);
+            List<AdmissionUniversityGroupVO> groupVos = new ArrayList<>(aggregate.tabGroups.size());
+            for (AdmissionGroup summary : aggregate.tabGroups) {
+                AdmissionGroup full = fullGroups.get(summary.getId());
+                if (full == null) {
+                    continue;
+                }
+                AdmissionGroupPageVO groupVo = buildGroupVO(full, gaokao, safetyByGroupId.get(summary.getId()),
+                        universities, SubjectMatchResult.ok());
+                AdmissionMajorMatchCount counts = matchCounts.get(summary.getId());
+                groupVos.add(AdmissionUniversityGroupVO.builder()
+                        .group(groupVo)
+                        .matchedMajorCount(counts == null ? 0 : toInt(counts.getMatchedCount()))
+                        .otherMajorCount(counts == null ? 0 : toInt(counts.getOtherCount()))
+                        .build());
+            }
+            SafetyCalcResult representativeSafety = aggregate.representativeSafety;
+            String universityName = representativeSummary.getUniversityName();
+            if (universityName == null && university != null) {
+                universityName = university.getName();
+            }
+            String cityName = representativeFull != null && representativeFull.getCityName() != null
+                    ? representativeFull.getCityName()
+                    : university == null ? null : university.getCityName();
+            records.add(AdmissionUniversityPageVO.builder()
+                    .universityId(aggregate.universityId)
+                    .universityName(universityName)
+                    .universityImageUrl(university == null ? null : university.getImageUrl())
+                    .provinceName(university == null ? null : university.getProvinceName())
+                    .cityName(cityName)
+                    .category(university == null ? null : university.getCategory())
+                    .nature(university == null ? null : university.getNature())
+                    .educationLevel(university == null ? null : university.getEducationLevel())
+                    .recommendationRate(university == null ? null : university.getRecommendationRate())
+                    .hasDoctorate(university == null ? null : university.getHasDoctorate())
+                    .hasMaster(university == null ? null : university.getHasMaster())
+                    .department(university == null ? null : university.getDepartment())
+                    .tags(university == null ? null : university.getTags())
+                    .famousUnion(university == null ? null : university.getFamousUnion())
+                    .safetyLevel(aggregate.rankableSafety ? representativeSafety.getSafetyLevel() : null)
+                    .levelShort(representativeSafety == null ? null : representativeSafety.getLevelShort())
+                    .safetyDescription(representativeSafety == null ? null : representativeSafety.getSafetyDescription())
+                    .firstYear(representativeSafety != null && representativeSafety.isFirstYear())
+                    .admissionCountTotal(aggregate.admissionCountTotal)
+                    .enrollmentCountTotal(aggregate.enrollmentCountTotal)
+                    .representativeGroupId(representativeSummary.getId())
+                    .historyScores(representativeFull == null ? List.of()
+                            : admissionHistory.scores(representativeFull.getHistory(), representativeFull.getYear()))
+                    .groups(groupVos)
+                    .build());
+        }
+        return result.setRecords(records);
+    }
+
+    @Override
+    public AdmissionUniversityGroupMajorsVO universityGroupMajors(AdmissionUniversityGroupMajorQueryDTO dto) {
+        AdmissionGroupConfigService.Snapshot config = admissionGroupConfigService.get();
+        MemberGaokao gaokao = resolveArchive(dto, config.unifiedYear());
+        AdmissionGroupCriteria criteria = buildCriteria(dto, gaokao, config);
+        AdmissionGroup group = admissionGroupMapper.selectById(dto.getGroupId());
+        if (group == null || Boolean.TRUE.equals(group.getIsDeleted())) {
+            throw new BusinessException(ResultCode.ADMISSION_GROUP_NOT_FOUND);
+        }
+        if (!Objects.equals(gaokao.getGaokaoProvince(), group.getProvince())) {
+            throw new BusinessException(ResultCode.ADMISSION_GROUP_NOT_FOUND);
+        }
+        if (!SubjectCategoryUtil.isVisible(group.getSubjectType(), SubjectCategoryUtil.resolve(gaokao))) {
+            throw new BusinessException(ResultCode.ADMISSION_GROUP_NOT_FOUND);
+        }
+        List<AdmissionMajorScore> groupMajors = admissionMajorScoreMapper.selectList(
+                new LambdaQueryWrapper<AdmissionMajorScore>()
+                        .eq(AdmissionMajorScore::getGroupId, dto.getGroupId())
+                        .eq(AdmissionMajorScore::getIsDeleted, false));
+        if (groupMajors.isEmpty()) {
+            return AdmissionUniversityGroupMajorsVO.builder()
+                    .groupId(dto.getGroupId()).matched(List.of()).other(List.of()).build();
+        }
+        if (!subjectMatcher.matchAny(gaokao, group, groupMajors).isMatch()) {
+            throw new BusinessException(ResultCode.ADMISSION_GROUP_NOT_FOUND);
+        }
+
+        List<String> userConstraints = constraintMatcherService.matchConstraints(gaokao);
+        SafetyBatchContext ctx = safetyLevelService.buildBatchContext(gaokao, userConstraints);
+        Comparator<MajorSafety> order = Comparator
+                .comparing((MajorSafety entry) -> entry.safety().getSafetyLevel(), AdmissionSafetyRange.order(false))
+                .thenComparing(entry -> entry.major().getMajorCode(), Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(entry -> entry.major().getId());
+        List<AdmissionMajorPageVO> orderedMajors = groupMajors.stream()
+                .map(major -> new MajorSafety(major, safetyLevelService.calculateMajorSafety(gaokao, major, group,
+                        admissionHistory.forSafety(major, group.getYear()), userConstraints, ctx)))
+                .sorted(order)
+                .map(entry -> admissionHistory.majorView(entry.major(), entry.safety(), group.getYear()))
+                .toList();
+
+        Set<Integer> matchedIds = admissionMajorSearchMapper
+                .selectGroupMatchFlags(criteria, List.of(dto.getGroupId())).stream()
+                .filter(flag -> Boolean.TRUE.equals(flag.getMatched()))
+                .map(flag -> flag.getId())
+                .collect(Collectors.toSet());
+        List<AdmissionMajorPageVO> matched = new ArrayList<>();
+        List<AdmissionMajorPageVO> other = new ArrayList<>();
+        for (AdmissionMajorPageVO major : orderedMajors) {
+            if (matchedIds.contains(major.getId())) {
+                matched.add(major);
+            } else {
+                other.add(major);
+            }
+        }
+        return AdmissionUniversityGroupMajorsVO.builder()
+                .groupId(dto.getGroupId())
+                .matched(matched)
+                .other(other)
+                .build();
     }
 
     @Override
@@ -488,8 +678,10 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
                 new LambdaQueryWrapper<University>()
                         .select(
                                 University::getId,
+                                University::getName,
                                 University::getImageUrl,
                                 University::getProvinceName,
+                                University::getCityName,
                                 University::getCategory,
                                 University::getNature,
                                 University::getEducationLevel,
@@ -744,6 +936,262 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         return SubjectCategoryUtil.isVisible(group.getSubjectType(), userCategory)
                 ? subjectMatcher.matchAny(gaokao, group, majors)
                 : SubjectMatchResult.fail("该专业组为" + group.getSubjectType() + "，与你的科类" + userCategory + "不符");
+    }
+
+    /**
+     * 院校优先分组/排序只需要轻量标量字段；完整 history 仅在最终当页组装 VO 时加载。
+     */
+    private List<AdmissionGroup> loadGroupSummariesInOrder(List<Integer> groupIds) {
+        Map<Integer, AdmissionGroup> byId = new HashMap<>();
+        for (int i = 0; i < groupIds.size(); i += MAJOR_LOAD_BATCH_SIZE) {
+            List<Integer> batch = groupIds.subList(i, Math.min(i + MAJOR_LOAD_BATCH_SIZE, groupIds.size()));
+            List<AdmissionGroup> rows = admissionGroupMapper.selectList(new LambdaQueryWrapper<AdmissionGroup>()
+                    .select(AdmissionGroup::getId, AdmissionGroup::getUniversityId, AdmissionGroup::getUniversityName,
+                            AdmissionGroup::getYear, AdmissionGroup::getBatch, AdmissionGroup::getAdmissionCount,
+                            AdmissionGroup::getEnrollmentCount, AdmissionGroup::getGroupCode)
+                    .in(AdmissionGroup::getId, batch));
+            for (AdmissionGroup row : rows) {
+                byId.put(row.getId(), row);
+            }
+        }
+        List<AdmissionGroup> ordered = new ArrayList<>(groupIds.size());
+        for (Integer id : groupIds) {
+            AdmissionGroup row = byId.get(id);
+            if (row != null) {
+                ordered.add(row);
+            }
+        }
+        return ordered;
+    }
+
+    /**
+     * 院校优先需要对全部候选组计算精确组级安全系数（用于聚合、区间筛选与排序），
+     * 不接受上界剪枝得到的下界值；缓存命中精确值时直接复用。
+     */
+    private Map<Integer, SafetyCalcResult> computeExactGroupSafety(List<AdmissionGroup> groups,
+                                                                    MemberGaokao gaokao,
+                                                                    List<String> userConstraints,
+                                                                    SafetyBatchContext ctx) {
+        List<Integer> ids = groups.stream().map(AdmissionGroup::getId).toList();
+        String fingerprint = groupSafetyCache.fingerprint(gaokao, userConstraints, ctx);
+        Map<Integer, GroupSafetyCache.CachedSafety> cached = groupSafetyCache.getAll(fingerprint, ids);
+        Map<Integer, SafetyCalcResult> result = new HashMap<>(ids.size());
+        Map<Integer, AdmissionGroup> byId = new HashMap<>(groups.size());
+        List<Integer> pendingIds = new ArrayList<>();
+        for (AdmissionGroup group : groups) {
+            byId.put(group.getId(), group);
+            GroupSafetyCache.CachedSafety entry = cached.get(group.getId());
+            if (entry != null && entry.exact()) {
+                result.put(group.getId(), entry.result());
+            } else {
+                pendingIds.add(group.getId());
+            }
+        }
+        if (pendingIds.isEmpty()) {
+            return result;
+        }
+        Map<Integer, GroupSafetyCache.CachedSafety> toCache = new HashMap<>(pendingIds.size());
+        for (int from = 0; from < pendingIds.size(); from += SAFETY_COMPUTE_CHUNK) {
+            List<Integer> chunkIds = pendingIds.subList(from, Math.min(from + SAFETY_COMPUTE_CHUNK, pendingIds.size()));
+            Map<Integer, List<AdmissionMajorScore>> majorsByGroupId = loadMajorsByGroupIds(chunkIds);
+            List<GroupSafetyCalculation> calculations = safetyComputeExecutor.mapOrdered(chunkIds.size(), index -> {
+                Integer groupId = chunkIds.get(index);
+                return calculateGroupMaxSafetyBounded(byId.get(groupId), gaokao, userConstraints,
+                        majorsByGroupId.getOrDefault(groupId, Collections.emptyList()), ctx, null);
+            });
+            for (int index = 0; index < chunkIds.size(); index++) {
+                Integer groupId = chunkIds.get(index);
+                SafetyCalcResult safety = calculations.get(index).result();
+                result.put(groupId, safety);
+                toCache.put(groupId, GroupSafetyCache.CachedSafety.exact(safety));
+            }
+        }
+        groupSafetyCache.putAll(fingerprint, toCache);
+        return result;
+    }
+
+    private UniversityAggregate buildUniversityAggregate(UniversityKey key, List<AdmissionGroup> matchedGroups,
+                                                         Map<Integer, SafetyCalcResult> safetyByGroupId,
+                                                         Map<Long, University> universities, int order) {
+        List<AdmissionGroup> tabGroups = new ArrayList<>(matchedGroups);
+        tabGroups.sort(groupTabComparator(safetyByGroupId));
+        AdmissionGroup representative = null;
+        SafetyCalcResult representativeSafety = null;
+        for (AdmissionGroup group : matchedGroups) {
+            SafetyCalcResult safety = safetyByGroupId.get(group.getId());
+            if (!isRankableSafety(safety)) {
+                continue;
+            }
+            if (representativeSafety == null
+                    || safety.getSafetyLevel().compareTo(representativeSafety.getSafetyLevel()) > 0) {
+                representative = group;
+                representativeSafety = safety;
+            }
+        }
+        boolean rankableSafety = representative != null;
+        if (!rankableSafety) {
+            representative = tabGroups.get(0);
+            representativeSafety = safetyByGroupId.get(representative.getId());
+        }
+        University university = key.universityId() == null ? null : universities.get(key.universityId());
+        return new UniversityAggregate(
+                key.universityId(),
+                tabGroups,
+                representative,
+                representativeSafety,
+                rankableSafety,
+                rankableSafety ? representativeSafety.getSafetyLevel() : null,
+                sumCountsOrNull(matchedGroups, true),
+                sumCountsOrNull(matchedGroups, false),
+                university == null ? null : university.getRecommendationRate(),
+                order);
+    }
+
+    private static Long sumCountsOrNull(List<AdmissionGroup> groups, boolean admissionCount) {
+        long total = 0L;
+        for (AdmissionGroup group : groups) {
+            if (admissionCount) {
+                if (group.getAdmissionCount() == null) {
+                    return null;
+                }
+                total += group.getAdmissionCount();
+            } else {
+                if (group.getEnrollmentCount() == null) {
+                    return null;
+                }
+                total += group.getEnrollmentCount();
+            }
+        }
+        return total;
+    }
+
+    private static Comparator<AdmissionGroup> groupTabComparator(Map<Integer, SafetyCalcResult> safetyByGroupId) {
+        return (left, right) -> {
+            SafetyCalcResult leftSafety = safetyByGroupId.get(left.getId());
+            SafetyCalcResult rightSafety = safetyByGroupId.get(right.getId());
+            boolean leftRankable = isRankableSafety(leftSafety);
+            boolean rightRankable = isRankableSafety(rightSafety);
+            if (leftRankable && rightRankable) {
+                int bySafety = rightSafety.getSafetyLevel().compareTo(leftSafety.getSafetyLevel());
+                if (bySafety != 0) {
+                    return bySafety;
+                }
+            } else if (leftRankable != rightRankable) {
+                return leftRankable ? -1 : 1;
+            }
+            int byCode = compareNullsLast(left.getGroupCode(), right.getGroupCode());
+            if (byCode != 0) {
+                return byCode;
+            }
+            return compareNullsLast(left.getId(), right.getId());
+        };
+    }
+
+    private static boolean isRankableSafety(SafetyCalcResult safety) {
+        return safety != null
+                && safety.getSafetyLevel() != null
+                && !"缺".equals(safety.getLevelShort())
+                && !"禁".equals(safety.getLevelShort());
+    }
+
+    private static <T extends Comparable<T>> int compareNullsLast(T left, T right) {
+        if (left == null && right == null) {
+            return 0;
+        }
+        if (left == null) {
+            return 1;
+        }
+        if (right == null) {
+            return -1;
+        }
+        return left.compareTo(right);
+    }
+
+    private static void sortUniversityAggregates(List<UniversityAggregate> aggregates, AdmissionGroupSort sort) {
+        Comparator<UniversityAggregate> comparator;
+        if (sort == AdmissionGroupSort.SAFETY_ASC || sort == AdmissionGroupSort.SAFETY_DESC) {
+            comparator = Comparator.comparing((UniversityAggregate aggregate) -> aggregate.safetyForSort,
+                            AdmissionSafetyRange.order(sort == AdmissionGroupSort.SAFETY_ASC))
+                    .thenComparingInt(aggregate -> aggregate.order);
+        } else if (sort.isEnrollmentCountAscending() || sort.isEnrollmentCountDescending()) {
+            boolean ascending = sort.isEnrollmentCountAscending();
+            Comparator<Long> countOrder = ascending ? Comparator.naturalOrder() : Comparator.reverseOrder();
+            comparator = Comparator.comparing((UniversityAggregate aggregate) -> aggregate.enrollmentCountTotal,
+                            Comparator.nullsLast(countOrder))
+                    .thenComparing(aggregate -> aggregate.safetyForSort,
+                            Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparingInt(aggregate -> aggregate.order);
+        } else if (sort.isRecommendationRate()) {
+            boolean ascending = sort == AdmissionGroupSort.RECOMMENDATION_RATE_ASC;
+            comparator = Comparator.comparing((UniversityAggregate aggregate) -> aggregate.recommendationRate,
+                            AdmissionSafetyRange.order(ascending))
+                    .thenComparing(aggregate -> aggregate.safetyForSort,
+                            Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparingInt(aggregate -> aggregate.order);
+        } else {
+            comparator = Comparator.comparing((UniversityAggregate aggregate) -> aggregate.safetyForSort,
+                            AdmissionSafetyRange.order(true))
+                    .thenComparingInt(aggregate -> aggregate.order);
+        }
+        aggregates.sort(comparator);
+    }
+
+    private Map<Integer, AdmissionMajorMatchCount> loadGroupMatchCounts(AdmissionGroupCriteria criteria,
+                                                                        List<Integer> groupIds) {
+        if (groupIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Integer, AdmissionMajorMatchCount> result = new HashMap<>();
+        for (AdmissionMajorMatchCount count : admissionMajorSearchMapper.countGroupMatches(criteria, groupIds)) {
+            result.put(count.getGroupId(), count);
+        }
+        return result;
+    }
+
+    private static int toInt(Long value) {
+        if (value == null) {
+            return 0;
+        }
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0L, value));
+    }
+
+    private record UniversityKey(Long universityId, String fallbackName) {
+        static UniversityKey of(AdmissionGroup group) {
+            if (group.getUniversityId() != null) {
+                return new UniversityKey(group.getUniversityId(), null);
+            }
+            String name = group.getUniversityName();
+            return new UniversityKey(null, name == null ? "" : name.trim());
+        }
+    }
+
+    private static final class UniversityAggregate {
+        private final Long universityId;
+        private final List<AdmissionGroup> tabGroups;
+        private final AdmissionGroup representativeGroup;
+        private final SafetyCalcResult representativeSafety;
+        private final boolean rankableSafety;
+        private final BigDecimal safetyForSort;
+        private final Long admissionCountTotal;
+        private final Long enrollmentCountTotal;
+        private final BigDecimal recommendationRate;
+        private final int order;
+
+        private UniversityAggregate(Long universityId, List<AdmissionGroup> tabGroups,
+                                    AdmissionGroup representativeGroup, SafetyCalcResult representativeSafety,
+                                    boolean rankableSafety, BigDecimal safetyForSort, Long admissionCountTotal,
+                                    Long enrollmentCountTotal, BigDecimal recommendationRate, int order) {
+            this.universityId = universityId;
+            this.tabGroups = tabGroups;
+            this.representativeGroup = representativeGroup;
+            this.representativeSafety = representativeSafety;
+            this.rankableSafety = rankableSafety;
+            this.safetyForSort = safetyForSort;
+            this.admissionCountTotal = admissionCountTotal;
+            this.enrollmentCountTotal = enrollmentCountTotal;
+            this.recommendationRate = recommendationRate;
+            this.order = order;
+        }
     }
 
     private AdmissionGroupPageVO buildGroupVO(AdmissionGroup group,

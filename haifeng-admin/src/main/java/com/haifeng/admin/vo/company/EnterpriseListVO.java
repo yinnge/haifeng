@@ -17,6 +17,14 @@ public class EnterpriseListVO {
     private String recruitmentStatus;
     private Boolean isDeleted;
     private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
+
+    /** 上级企业ID（主公司为 null） */
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long parentId;
+    private String foundedDate;
+    private String leader;
+    private String creditCode;
 
     /**
      * 排序权重（越大越靠前，C 端热点优先展示）

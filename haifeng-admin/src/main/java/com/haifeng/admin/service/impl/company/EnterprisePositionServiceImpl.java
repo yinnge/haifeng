@@ -111,6 +111,7 @@ public class EnterprisePositionServiceImpl implements EnterprisePositionService 
                 .positionName(dto.getPositionName())
                 .recruitmentType(dto.getRecruitmentType())
                 .positionRequirement(dto.getPositionRequirement())
+                .jobDescription(dto.getJobDescription())
                 .positionTags(dto.getPositionTags())
                 .province(dto.getProvince())
                 .city(dto.getCity())
@@ -158,6 +159,7 @@ public class EnterprisePositionServiceImpl implements EnterprisePositionService 
         position.setPositionName(dto.getPositionName());
         position.setRecruitmentType(dto.getRecruitmentType());
         position.setPositionRequirement(dto.getPositionRequirement());
+        position.setJobDescription(dto.getJobDescription());
         position.setPositionTags(dto.getPositionTags());
         position.setProvince(dto.getProvince());
         position.setCity(dto.getCity());
@@ -209,6 +211,7 @@ public class EnterprisePositionServiceImpl implements EnterprisePositionService 
         vo.setPositionName(position.getPositionName());
         vo.setRecruitmentType(position.getRecruitmentType());
         vo.setPositionRequirement(position.getPositionRequirement());
+        vo.setJobDescription(position.getJobDescription());
         vo.setPositionTags(position.getPositionTags());
         vo.setProvince(position.getProvince());
         vo.setCity(position.getCity());

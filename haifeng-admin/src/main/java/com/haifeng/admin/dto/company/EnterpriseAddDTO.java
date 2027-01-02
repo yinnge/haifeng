@@ -21,6 +21,18 @@ public class EnterpriseAddDTO {
     private String enterpriseIntro;
     private String recruitmentStatus;
 
+    /** 上级企业ID（主公司留空；分公司填主公司ID） */
+    private Long parentId;
+
+    /** 成立日期 */
+    private String foundedDate;
+
+    /** 负责人 */
+    private String leader;
+
+    /** 统一社会信用代码 */
+    private String creditCode;
+
     /**
      * 排序权重（越大越靠前，C 端热点优先展示；不传默认 0）
      */

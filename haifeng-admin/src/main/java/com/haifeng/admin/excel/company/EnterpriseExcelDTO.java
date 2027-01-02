@@ -41,4 +41,16 @@ public class EnterpriseExcelDTO {
 
     @ExcelProperty("招聘状态")
     private String recruitmentStatus;
+
+    @ExcelProperty("母公司名称")
+    private String parentEnterpriseName;
+
+    @ExcelProperty("成立日期")
+    private String foundedDate;
+
+    @ExcelProperty("负责人")
+    private String leader;
+
+    @ExcelProperty("统一社会信用代码")
+    private String creditCode;
 }
