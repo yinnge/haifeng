@@ -194,7 +194,10 @@ public class AdmissionQueryServiceImpl implements AdmissionQueryService {
         String userSubjects = SubjectsArrayConverter.toPgArrayLiteral(subjects.comparableSubjects());
         // 科目白名单统一为 7 门（含技术），全省份适用；不再按省份科目池卡「技术」
         String groupSubjects = SubjectsArrayConverter.toPgArrayLiteral(ProvinceReformService.ALL_ELECTIVE_SUBJECTS);
-        short targetYear = config.unifiedYear();
+        // 教师代填按当前学生档案年份回看历史数据；普通用户仍固定使用统一年份快照
+        short targetYear = (dto.getStudentId() != null && gaokao.getGaokaoYear() != null)
+                ? gaokao.getGaokaoYear()
+                : config.unifiedYear();
         List<AdmissionGroupQueryDTO.Location> locations = dto.getLocations();
         List<String> evaluationGrades = dto.getEvaluationGrades();
         boolean filterByEvaluation = evaluationGrades != null && !evaluationGrades.isEmpty();

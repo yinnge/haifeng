@@ -38,6 +38,31 @@ class SubjectCategoryUtilTest {
         assertThat(SubjectCategoryUtil.resolve((MemberGaokao) null)).isNull();
     }
 
+    @ParameterizedTest
+    @CsvSource(nullValues = "NULL", value = {
+            "3+1+2, 理科, 物理类",
+            "3+1+2, 物理类, 物理类",
+            "3+1+2, 文科, 历史类",
+            "3+1+2, 历史类, 历史类",
+            "3+1+2, 不分文理, 不分文理",
+            "3+3, 文科, 不分文理",
+            "3+3, 理科, 不分文理",
+            "3+3, 物理类, 不分文理",
+            "3+3, 历史类, 不分文理",
+            "3+3, 不分文理, 不分文理",
+            "传统文理, 物理类, 理科",
+            "传统文理, 理科, 理科",
+            "传统文理, 历史类, 文科",
+            "传统文理, 文科, 文科",
+            "传统文理, 不分文理, 不分文理",
+            "NULL, 物理类, 理科",
+            "NULL, 历史类, 文科",
+            "3+1+2, NULL, NULL"
+    })
+    void normalizesCategoryToReformModel(String reformModel, String category, String expected) {
+        assertThat(SubjectCategoryUtil.normalizeToReformModel(category, reformModel)).isEqualTo(expected);
+    }
+
     @Test
     void allowedCategoriesFollowReformModel() {
         assertThat(SubjectCategoryUtil.allowedFor("3+1+2")).containsExactlyInAnyOrder("物理类", "历史类", "不分文理");

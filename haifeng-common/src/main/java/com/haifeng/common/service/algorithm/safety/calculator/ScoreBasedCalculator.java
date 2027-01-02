@@ -245,8 +245,13 @@ public class ScoreBasedCalculator {
             boolean lineUsable = false;
             if (lineComponentAvailable && group.getMinScore() != null) {
                 int year = group.getYear();
+                // 历史年份可能仍处旧高考：批次线表按当年的文科/理科存储，
+                // 而考生当前科类是统一年份口径的物理类/历史类，查询前须按该年改革模式归一。
+                String historicalSubjectType = SubjectCategoryUtil.normalizeToReformModel(
+                        subjectType,
+                        provinceReformService.getReformModel(province, (short) year));
                 BatchLineResolver.ResolvedLine resolved =
-                        batchLineResolver.resolve(province, subjectType, batch, year);
+                        batchLineResolver.resolve(province, historicalSubjectType, batch, year);
                 int lineScore;
                 int distance;
                 if (resolved != null) {

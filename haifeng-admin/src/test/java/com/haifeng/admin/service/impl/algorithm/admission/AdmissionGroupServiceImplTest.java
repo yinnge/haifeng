@@ -295,6 +295,111 @@ class AdmissionGroupServiceImplTest {
         verify(admissionGroupConfigService).get();
     }
 
+    @ParameterizedTest
+    @CsvSource({"文科, 历史类", "理科, 物理类"})
+    void importNormalizesTraditionalCategoryToUnifiedYearCategory(String rawCategory, String expectedGroupCategory) {
+        AdmissionImportDTO row = validRow();
+        row.setProvince("河南");
+        row.setScoreYear((short) 2024);
+        row.setSubjectType(rawCategory);
+        row.setSubjectsStr(rawCategory);
+        row.setRequirementType("必选1");
+        MockMultipartFile file = buildExcel(row);
+        when(provinceReformService.getReformModel("河南", (short) 2024)).thenReturn("传统文理");
+        when(provinceReformService.getReformModel("河南", (short) 2026)).thenReturn("3+1+2");
+        when(universityMapper.selectIdAndCityByName("测试大学"))
+                .thenReturn(University.builder().id(1L).name("测试大学").cityName("郑州").build());
+        when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+        when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenReturn(transactionStatus);
+        ArgumentCaptor<AdmissionGroup> groupCaptor = ArgumentCaptor.forClass(AdmissionGroup.class);
+        when(admissionGroupMapper.insert(groupCaptor.capture())).thenAnswer(invocation -> {
+            invocation.<AdmissionGroup>getArgument(0).setId(100);
+            return 1;
+        });
+        ArgumentCaptor<AdmissionMajorScore> majorCaptor = ArgumentCaptor.forClass(AdmissionMajorScore.class);
+        when(admissionMajorScoreMapper.insert(majorCaptor.capture())).thenReturn(1);
+
+        admissionGroupService.importData(file);
+
+        assertThat(groupCaptor.getValue().getYear()).isEqualTo((short) 2026);
+        assertThat(groupCaptor.getValue().getSubjectType()).isEqualTo(expectedGroupCategory);
+        assertThat(majorCaptor.getValue().getSubjects()).isEmpty();
+        assertThat(majorCaptor.getValue().getRequirementType()).isEqualTo("不限");
+        List<?> history = (List<?>) majorCaptor.getValue().getHistory();
+        assertThat(((Map<?, ?>) history.get(0)).get("subjectType")).isEqualTo(rawCategory);
+    }
+
+    @Test
+    void importNormalizesTraditionalCategoryToUnifiedForThreePlusThree() {
+        AdmissionImportDTO row = validRow();
+        row.setProvince("山东");
+        row.setScoreYear((short) 2019);
+        row.setSubjectType("文科");
+        MockMultipartFile file = buildExcel(row);
+        when(provinceReformService.getReformModel("山东", (short) 2019)).thenReturn("传统文理");
+        when(provinceReformService.getReformModel("山东", (short) 2026)).thenReturn("3+3");
+        when(universityMapper.selectIdAndCityByName("测试大学"))
+                .thenReturn(University.builder().id(1L).name("测试大学").cityName("济南").build());
+        when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+        when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenReturn(transactionStatus);
+        ArgumentCaptor<AdmissionGroup> groupCaptor = ArgumentCaptor.forClass(AdmissionGroup.class);
+        when(admissionGroupMapper.insert(groupCaptor.capture())).thenAnswer(invocation -> {
+            invocation.<AdmissionGroup>getArgument(0).setId(100);
+            return 1;
+        });
+        when(admissionMajorScoreMapper.insert(any(AdmissionMajorScore.class))).thenReturn(1);
+
+        admissionGroupService.importData(file);
+
+        assertThat(groupCaptor.getValue().getSubjectType()).isEqualTo("不分文理");
+    }
+
+    @Test
+    void importStillValidatesCategoryAgainstScoreYear() {
+        AdmissionImportDTO row = validRow();
+        row.setProvince("河南");
+        row.setScoreYear((short) 2024);
+        row.setSubjectType("物理类");
+        MockMultipartFile file = buildExcel(row);
+        when(provinceReformService.getReformModel("河南", (short) 2024)).thenReturn("传统文理");
+        lenient().when(admissionGroupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        lenient().when(constraintDictMapper.selectActiveNames()).thenReturn(List.of());
+
+        assertThatThrownBy(() -> admissionGroupService.importData(file))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("科类[物理类]与河南2024年改革模式[传统文理]不符");
+        verify(admissionGroupMapper, never()).insert(any(AdmissionGroup.class));
+    }
+
+    @Test
+    void importClearsLegacyCategoryMarkerOnExistingMajor() {
+        AdmissionImportDTO row = validRow();
+        row.setProvince("河南");
+        row.setScoreYear((short) 2024);
+        row.setSubjectType("文科");
+        MockMultipartFile file = buildExcel(row);
+        when(provinceReformService.getReformModel("河南", (short) 2024)).thenReturn("传统文理");
+        when(provinceReformService.getReformModel("河南", (short) 2026)).thenReturn("3+1+2");
+        stubExistingGroup(storedMajor(101, "080901", List.of(Map.of("year", 2023))));
+        AdmissionMajorScore existingMajor = AdmissionMajorScore.builder()
+                .id(101)
+                .majorCode("080901")
+                .subjects(List.of("文科"))
+                .requirementType("必选1")
+                .build();
+        when(admissionMajorScoreMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existingMajor);
+        when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenReturn(transactionStatus);
+
+        admissionGroupService.importData(file);
+
+        assertThat(existingMajor.getSubjects()).isEmpty();
+        assertThat(existingMajor.getRequirementType()).isEqualTo("不限");
+        verify(admissionMajorScoreMapper).updateById(existingMajor);
+        verify(admissionMajorScoreMapper).appendHistory(eq(101), eq(2024), any());
+    }
+
     @Test
     void preValidateAndImportEachReadOneSnapshotWithoutChangingScoreYear() {
         MockMultipartFile file = buildExcel(validRow());
@@ -328,6 +433,8 @@ class AdmissionGroupServiceImplTest {
         assertThat(history).hasSize(1);
         assertThat(((Map<?, ?>) history.get(0)).get("year")).isEqualTo(2025);
         verify(provinceReformService, times(2)).getReformModel("广东", (short) 2025);
+        verify(provinceReformService).getReformModel("广东", (short) 2027);
+        verify(provinceReformService).getReformModel("广东", (short) 2028);
     }
 
     private static void assertGroupLookupYear(LambdaQueryWrapper<AdmissionGroup> lookup, short year) {
